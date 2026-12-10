@@ -34,7 +34,7 @@ jobs:
       - name: Assemble static site
         run: |
           mkdir -p _site
-          cp -r index.html styles.css src _site/
+          cp -r index.html privacy.html styles.css src _site/
           # Keep each page's entire module/worker graph on one release. A soft
           # refresh must not combine new controls with cached old quiz code.
           asset_dir="_site/assets/${GITHUB_SHA}"
