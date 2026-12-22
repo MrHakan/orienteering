@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { generate } from '../src/engine/quiz.js';
 import { cellBorderMargin } from '../src/engine/friendQuiz.js';
 import { GEN3_FAR, GEN3_NEAR, GEN3_OUTER_SHARE, nearHillScore, preferredRing, ringOf } from '../src/engine/gen2.js';
-import { ExportComposer, FORMATS, HOOK_SECONDS, hookText } from '../src/export/composer.js';
+import { ExportComposer, FORMATS } from '../src/export/composer.js';
 
 test('ring preference: fixed per seed, close to the wanted share, and ringOf names the border cells', () => {
   const seeds = Array.from({ length: 2000 }, (_, i) => `ring-${i}`), outer = seeds.filter((s) => preferredRing(s) === 'outer').length / seeds.length;
@@ -37,19 +37,19 @@ test('gen=3 resection and friend: no rules of their own, so they are exactly the
   }
 });
 
-test('opening line: grid answers only, on the clip for its first seconds, never on a still or a review frame', () => {
-  assert.equal(hookText({ mode: 'grid', grid: { size: 8 } }), '64 CELLS. 1 ANSWER.');
-  assert.equal(hookText({ mode: 'friend', grid: { size: 8 } }), '1 FRIEND. 64 CELLS.');
-  assert.equal(hookText({ mode: 'position' }), ''); assert.equal(hookText({ mode: 'trail', grid: { size: 8 } }), '');
+test('grid clip: the title asks the question and nothing is written over the view, from the first frame on', () => {
   const texts = [], c = Object.create(ExportComposer.prototype);
   c.quiz = { mode: 'grid', grid: { size: 8 }, camera: { heading: 0, fov: 60, pitch: 0 }, heading: { mode: 'exact', text: 'FACING 000°' }, options: [], correctLabel: 'A1' };
   c.canvas = { ...FORMATS.reels };
-  c.ctx = new Proxy({ fillText: (t) => texts.push(t), measureText: () => ({ width: 20 }), createLinearGradient: () => ({ addColorStop() {} }) }, { get: (o, k) => o[k] ?? (() => {}), set: (o, k, v) => { o[k] = v; return true; } });
-  c.layout = c.computeLayout(FORMATS.reels); c.options = { duration: 15, caption: true, tape: false, handle: '' }; c.weather = {};
+  c.ctx = new Proxy({ fillText: (text, x, y) => texts.push([text, y]), measureText: () => ({ width: 20 }), createLinearGradient: () => ({ addColorStop() {} }) }, { get: (o, k) => o[k] ?? (() => {}), set: (o, k, v) => { o[k] = v; return true; } });
+  c.layout = c.computeLayout(FORMATS.reels); c.options = { duration: 15, caption: true, tape: false, handle: '' }; c.weather = {}; c.animated = true;
   c.renderer = { render() {} }; c.glCanvas = {}; c.mapCanvas = {}; c.mapRevealCanvas = {};
-  const shown = (t, animated, o) => { texts.length = 0; c.animated = animated; c.drawFrame(t, o); return texts.includes('64 CELLS. 1 ANSWER.'); };
-  assert.deepEqual([shown(0, true), shown(1.9, true), shown(HOOK_SECONDS, true), shown(0, false), shown(0, true, { reveal: true })], [true, true, false, false, false]);
-  assert.ok(texts.includes('WHERE ARE YOU?'));
+  const S = c.layout.scene;
+  for (const time of [0, 1, 3]) {
+    texts.length = 0; c.drawFrame(time);
+    assert.ok(texts.some(([text]) => text === 'WHERE ARE YOU?'), String(time));
+    assert.deepEqual(texts.filter(([, y]) => y > S.y && y < S.y + S.h), [], String(time));
+  }
 });
 
 test('reels layout: bigger map, nothing overlaps, the map ends above the apps\' caption area as before', () => {

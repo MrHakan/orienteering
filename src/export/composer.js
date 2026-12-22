@@ -55,14 +55,6 @@ export function captionText(quiz) {
   return `You are at ${list}, ${quiz.heading.text.toLowerCase()}.`;
 }
 
-export const HOOK_SECONDS = 2;
-/** Big opening line of a grid-answer clip ("64 CELLS. 1 ANSWER."); '' for every other question. */
-export function hookText(quiz) {
-  if (!quiz.grid || quiz.mode === 'trail') return '';
-  const cells = quiz.grid.size ** 2;
-  return quiz.mode === 'friend' ? `1 FRIEND. ${cells} CELLS.` : `${cells} CELLS. 1 ANSWER.`;
-}
-
 export const exportDuration = quiz => quiz.mode === 'trail' ? quiz.trail.duration + 3 : 15;
 
 /**
@@ -183,7 +175,7 @@ export class ExportComposer {
         scene: { x: m, y: 230, w: sceneW, h: sceneH },
         rule: 230 + sceneH + 32,
         remark: { y: 230 + sceneH + 56, size: 40 },
-        map: { x: (W - map) / 2, y: 230 + sceneH + 62, s: map }, hook: { y: 230 + sceneH - 62, size: 84 },
+        map: { x: (W - map) / 2, y: 230 + sceneH + 62, s: map },
         caption: { y: H - 118, size: 38 }, handle: { y: H - 56, size: 28 },
       };
     }
@@ -281,19 +273,6 @@ export class ExportComposer {
       x: S.x, y: S.y, width: S.w, scale: S.w / 666,
     });
     ctx.restore();
-
-    // Opening line over the foreground of the scene (video only, so stills and review sheets show the whole view).
-    const hook = this.animated && !reveal && L.hook && t < HOOK_SECONDS ? hookText(q) : '';
-    if (hook) {
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, (HOOK_SECONDS - t) / 0.3);
-      ctx.fillStyle = 'rgba(21, 26, 32, 0.72)';
-      ctx.fillRect(S.x, L.hook.y - L.hook.size, S.w, L.hook.size * 1.36);
-      ctx.fillStyle = '#ffd666';
-      ctx.font = `800 ${L.hook.size}px ${FONT}`;
-      ctx.fillText(hook, W / 2, L.hook.y, S.w - 40);
-      ctx.restore();
-    }
 
     // Countdown bar under the scene (video only).
     if (this.animated) {
