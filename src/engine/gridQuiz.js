@@ -11,7 +11,7 @@ import { saturate, wrap360, angleDiff } from './grid.js';
 import { createSunWatch } from './sunWatch.js';
 import { withAnswerExplanation } from './answerExplanation.js';
 import {
-  normaliseGen, GEN2_GRID_THRESHOLDS, GEN2_TWIN_THRESHOLDS, qualifiedMapSummits, sweepPanoramas,
+  normaliseGen, GEN2_GRID_THRESHOLDS, GEN3_GRID_THRESHOLDS, nearHillScore, preferredRing, ringOf, GEN2_TWIN_THRESHOLDS, qualifiedMapSummits, sweepPanoramas,
   discoverPanoramaHeadings, fastWindowCheck, fastSweepHorizonMinRMS, fastTwinScan, analyzeSkylineFrame,
   descriptorHorizonPeaks, featureDistinction, adjacentSummitShift, compareSkylineTwin, rankTwinScore,
   mapReasoningMetrics, gridGen2Scores,
@@ -75,7 +75,7 @@ const FAINT_CUE = 'look-alike cell without a visible cue', FAINT_AFTER = 1;
  * all lack a visible cue (validation.ok false, lowConfidence, faintCue).
  */
 export function generateGridQuiz(opts) {
-  if (normaliseGen(opts.gen) === 2) return generateGridQuizGen2(opts);
+  if (normaliseGen(opts.gen) >= 2) return generateGridQuizGen2(opts);
   const { seed, world = 'classic', difficulty = 'medium', variant = 0, headingMode = null,
     gridSize = 4, gridChallenge = 'standard', tuning = null, size, n, maxTerrainAttempts = 4, onProgress = () => {} } = opts;
   const t0 = now(), divisions = normaliseGridSize(gridSize), challenge = normaliseGridChallenge(gridChallenge);
@@ -183,8 +183,9 @@ export function generateGridQuiz(opts) {
  * skyline features and ranked by genuine map-reasoning difficulty.
  */
 function generateGridQuizGen2({ seed, world = 'classic', difficulty = 'medium', variant = 0, headingMode = null,
-  gridSize = 4, gridChallenge = 'standard', tuning = null, size, n, maxTerrainAttempts = 5, onProgress = () => {} }) {
+  gridSize = 4, gridChallenge = 'standard', tuning = null, size, n, maxTerrainAttempts = 5, gen = 2, onProgress = () => {} }) {
   const t0 = now();
+  const g3 = normaliseGen(gen) === 3, ring = g3 ? preferredRing(seed) : null;
   const divisions = normaliseGridSize(gridSize);
   const challenge = normaliseGridChallenge(gridChallenge);
   const hidden = challenge === 'lost-compass';
@@ -195,7 +196,10 @@ function generateGridQuizGen2({ seed, world = 'classic', difficulty = 'medium', 
   const seeds = new SeedManager(`${seed}#${difficulty}`);
   const vt = ['grid', 'gen2', divisions, challenge, heading, variant];
   const minD = Math.max(0.6, base.band.min);
-  const T = GEN2_GRID_THRESHOLDS;
+  const T = g3 ? GEN3_GRID_THRESHOLDS : GEN2_GRID_THRESHOLDS;
+  const inRing = (p) => ringOf(p.row, p.column, divisions) === ring;
+  // gen=3 bonus: decisive hills close by, and an answer in the part of the grid this seed prefers.
+  const bonus3 = (origin, sky) => g3 ? 0.45 * nearHillScore(sky.peaks) + (inRing(origin) ? 0.45 : 0) : 0;
   const TW = GEN2_TWIN_THRESHOLDS;
   const log = [];
 
@@ -288,6 +292,11 @@ function generateGridQuizGen2({ seed, world = 'classic', difficulty = 'medium', 
       proposals.sort((a, b) => (b.propScore - a.propScore) || a.origin.label.localeCompare(b.origin.label));
     }
     totalEvaluated += proposals.length;
+    if (g3) { // half of the exact checks for the preferred ring, in the same order
+      const want = proposals.filter((p) => inRing(p.origin)), rest = proposals.filter((p) => !inRing(p.origin)), mixed = [];
+      while (want.length || rest.length) { if (want.length) mixed.push(want.shift()); if (rest.length) mixed.push(rest.shift()); }
+      proposals.splice(0, proposals.length, ...mixed);
+    }
 
     // Stage 2: exact 0.5-deg skyline verification on the top twin-bearing proposals.
     const exactStrict = [];
@@ -307,7 +316,7 @@ function generateGridQuizGen2({ seed, world = 'classic', difficulty = 'medium', 
         const preDiff = 0.28 * (1 - Math.exp(-reasoning.decoySameOrder / 8))
           + 0.22 * (isCorner ? 0 : borderDist === 0 ? 0.45 : 1)
           + compactBonus;
-        exactStrict.push({ ...item, reasoning, preScore: twinPre + 0.55 * preDiff + 0.35 * sky.skylineScore });
+        exactStrict.push({ ...item, reasoning, preScore: twinPre + 0.55 * preDiff + 0.35 * sky.skylineScore + bonus3(pr.origin, sky) });
         if (exactStrict.length >= 24 && exactStrict.filter((x) => x.fastTwin).length >= 16) break;
       } else if (exactFallback.length < 6) {
         exactFallback.push(item);
@@ -502,7 +511,7 @@ function generateGridQuizGen2({ seed, world = 'classic', difficulty = 'medium', 
       const sameCntBonus = primaryTwin?.sameCount ? 0.18 : (multiCrestTwin ? 0.10 : 0);
       const readyBonus = scores.targetReady ? 0.30 : 0;
       const rankScore = strict
-        ? readyBonus + nonAdjBonus + sameCntBonus + 0.56 * scores.difficulty + 0.26 * scores.fairness + 0.18 * scores.readability - edgePenalty
+        ? readyBonus + nonAdjBonus + sameCntBonus + 0.56 * scores.difficulty + 0.26 * scores.fairness + 0.18 * scores.readability - edgePenalty + bonus3(origin, sky)
         : (strictSkyline ? 0.75 : (basicValid ? 0.35 : 0)) + (sky.passesSkyline ? 0.35 : 0)
           + 0.35 * scores.fairness + 0.35 * scores.readability + 0.20 * scores.difficulty - 0.08 * Math.min(5, ambiguousCells);
 
@@ -530,7 +539,7 @@ function generateGridQuizGen2({ seed, world = 'classic', difficulty = 'medium', 
       if (entry.strict) {
         strictValid.push(entry);
         if (!bestStrict || cmpEntry(entry, bestStrict) < 0) bestStrict = entry;
-        if (strictValid.length >= 6 && bestStrict.scores.targetReady && !bestStrict.primaryTwin.adjacent) break;
+        if (strictValid.length >= 6 && bestStrict.scores.targetReady && !bestStrict.primaryTwin.adjacent && (!g3 || inRing(bestStrict.origin))) break;
       } else if (!bestFallback || cmpEntry(entry, bestFallback) < 0) {
         bestFallback = entry;
       }
@@ -587,7 +596,7 @@ function generateGridQuizGen2({ seed, world = 'classic', difficulty = 'medium', 
 
   const quiz = {
     version: 1,
-    gen: 2,
+    gen: g3 ? 3 : 2,
     mode: 'grid',
     seed,
     difficulty,
@@ -619,9 +628,10 @@ function generateGridQuizGen2({ seed, world = 'classic', difficulty = 'medium', 
       landmarksInView: e.vpQuality.landmarksInView,
     },
     gen2: {
-      version: 2,
+      version: g3 ? 3 : 2,
       round: 3,
       mode: 'grid',
+      ...(g3 ? { ring, nearestPeak: sky.peaks.length ? Math.min(...sky.peaks.map((p) => p.dist)) : null } : {}),
       strict: !isFallback,
       strictSkyline: e.strictSkyline,
       fallback: isFallback,

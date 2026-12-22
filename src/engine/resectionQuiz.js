@@ -41,7 +41,7 @@ function sees(model, a, b) {
 }
 
 export function generateResectionQuiz(opts) {
-  if (normaliseGen(opts.gen) === 2) return generateResectionQuizGen2(opts);
+  if (normaliseGen(opts.gen) >= 2) return generateResectionQuizGen2(opts);
   const difficulty = BANDS[opts.difficulty] ? opts.difficulty : 'medium', band = BANDS[difficulty], t0 = now();
   const gridSize = normaliseResectionAnswer(opts.resectionAnswer) === 'grid' ? normaliseGridSize(opts.gridSize) : 0;
   for (const built of terrains({ ...opts, difficulty, ...(band.hidden && !opts.size ? LARGE_MAP : {}) }, 'resection')) {

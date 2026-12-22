@@ -294,7 +294,7 @@ test('free areas never intersect protected content, in both formats and at other
   const variants = [
     ['reels', layoutFor('reels'), frameFor('reels')],
     ['post', layoutFor('post'), frameFor('post')],
-    ['odd', { ...layoutFor('reels'), scene: { x: 40.5, y: 270.4, w: 999.3, h: 624.7 }, map: { x: 139.6, y: 953.2, s: 800 } }, frameFor('reels')],
+    ['odd', { ...layoutFor('reels'), scene: { x: 40.5, y: 230.4, w: 999.3, h: 624.7 }, map: { x: 109.6, y: 917.2, s: 860 } }, frameFor('reels')],
   ];
   for (const [name, layout, frame] of variants) {
     const prot = protectedRects(layout, frame), free = freeRects(layout, frame);

@@ -8,6 +8,7 @@ import { appendAnswerExplanation } from './answerExplanation.js';
 import { DIFFICULTIES, TUNABLES, tunableValue, encodeTuning, decodeTuning } from '../engine/difficulty.js';
 import { getLookalikePreset, DIRECTIONS } from '../engine/lookalikeQuiz.js';
 import { normaliseGridSize, normaliseGridChallenge, parseCell, headingHidden, usesGrid } from '../engine/gridQuiz.js';
+import { normaliseGen } from '../engine/gen2.js';
 import { normaliseFriendChallenge, normaliseFriendAnswer, friendObserver, friendOptionCamera } from '../engine/friendQuiz.js';
 import { FRIEND_SKINS, normaliseFriendSkin } from '../engine/friendAppearance.js';
 import { friendSceneFrame } from '../export/friendZoom.js';
@@ -329,7 +330,7 @@ async function load(req) {
     resectionAnswer: normaliseResectionAnswer(req.resectionAnswer ?? $('resection-answer').value),
     appearance: normaliseAppearance(req.appearance || state.appearance),
     tuning: req.tuning || activeTuning(),
-    gen: Number(req.gen ?? state.quiz?.gen) === 2 ? 2 : 1,
+    gen: normaliseGen(req.gen ?? state.quiz?.gen),
   };
   if (r.difficulty === 'sun-watch' && !supportsSunWatch(r.mode)) r.difficulty = 'medium';
   if (r.difficulty === 'sun-watch') { r.headingMode = 'auto'; r.direction = 'auto'; }
@@ -418,7 +419,7 @@ function updateHash() {
   }
   else if (q.headingChoice && q.headingChoice !== 'auto') parts.push(`h=${q.headingChoice}`);
   if (q.variant) parts.push(`v=${q.variant}`);
-  if (q.gen === 2) parts.push('gen=2');
+  if (q.gen >= 2) parts.push(`gen=${q.gen}`);
   if (q.tuning && Object.keys(q.tuning).length) parts.push(`dev=${encodeURIComponent(encodeTuning(q.tuning))}`);
   if (q.scramble) parts.push(`s=${q.scramble}`);
   history.replaceState(null, '', `#${parts.join('&')}`);
@@ -1552,7 +1553,7 @@ function parseHash() {
     direction: DIRECTIONS.some((d) => d.label === p.get('dir')) ? p.get('dir') : 'auto',
     headingMode: ['exact', 'intercardinal', 'cardinal'].includes(h) ? h : 'auto',
     tuning: p.has('dev') ? decodeTuning(p.get('dev')) : null,
-    gen: p.get('gen') === '2' ? 2 : 1,
+    gen: normaliseGen(p.get('gen')),
     daily: isDateKey(p.get('daily')) ? p.get('daily') : null,
     challenge: p.has('ch') ? decodeChallenge(p.get('ch')) : null,
   };
