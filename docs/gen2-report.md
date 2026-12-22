@@ -412,3 +412,13 @@ Every hash below passes `strict: true`, `targetReady: true`, `edgeCut <= 0.17°`
 | 8 | glacial | `#seed=tg-r3-glacial-6&d=master&m=grid&g=8&w=glacial&gen=2` | **A5** (`225°`) | **C8** (non-adj) | `3→2` / anchor / `0.68` | **8.7** / **9.1** / **8.3** | `summit-absent` `2.4°` mapped knoll (`E4`/`B3`/`C1` vs 2-crest twin missing `B3`): *"Not C8: from there the right knoll (in B3) would be missing."* |
 | 9 | canyon | `#seed=tg-r3-canyon-11&d=master&m=grid&g=8&w=canyon&gen=2` | **A8** (`235°`) | **C7** (non-adj) | `2→2` / **bearing-locked** / `0.69` | **8.3** / **8.7** / **8.1** | `crest-height` `1.2°` (`D3`/`B5` vs `F3`/`D3` at matching bearings): *"Not C7: from there the centre crest (in F3) would sit 0.9° higher."* |
 | 10 | canyon | `#seed=tg-r3-canyon-20&d=master&m=grid&g=8&w=canyon&gen=2` | **C1** (`102°`) | **D3** (non-adj) | `2→2` / **bearing-locked** / `0.66` | **8.2** / **8.8** / **8.0** | `crest-height` contrast `2.0°` (`C3`/`G7` vs `D7`/`G7` at matching bearings): *"Not D3: from there the height difference between D7 and G7 would shift by 1.9°."* |
+
+## `gen=3` (2026-12-22)
+
+The `gen=2` Grid search with two rules fitted to real viewers. `gen=1` and `gen=2` links keep their exact questions.
+
+- **Near hills:** a rank bonus for decisive hills around 500 m, none from 1300 m on. In 11 posted episodes the distance of the nearest decisive hill had a correlation of -0.73 with the share of viewers within one cell. Through the production ranking the median distance fell from 716 m (18 `gen=2` questions) to 474 m (12 `gen=3` questions), the largest from 1250 m to 835 m.
+- **Spread answers:** each seed prefers the outer ring (42 %) or the interior.
+- **Blind reviews:** 10 of 12 approved, against 17 of 24 for `gen=2` with the same ranking; the samples are too small to call that a difference.
+- **Resection and Friend** have no `gen=3` rules and use `gen=2`. Tried and dropped: Resection with larger peaks and outer-ring observers (8 of 12 approved, `gen=2` 8 of 11) and a friend on a mapped hill top or saddle (1 of 10).
+- `quiz.gen2` carries `version: 3`, `ring` and `nearestPeak`.

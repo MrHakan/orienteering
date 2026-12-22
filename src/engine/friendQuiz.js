@@ -139,7 +139,7 @@ const generationModel = new WeakMap();
 export function generateFriendQuiz(opts) {
   const quiz = opts.difficulty === 'easy'
     ? generateKnownFriendQuiz(opts)
-    : normaliseGen(opts.gen) === 2 ? generateTerrainFriendQuizGen2(opts) : generateTerrainFriendQuiz(opts);
+    : normaliseGen(opts.gen) >= 2 ? generateTerrainFriendQuizGen2(opts) : generateTerrainFriendQuiz(opts);
   return withAnswerExplanation(finishFriendQuiz(quiz, opts), generationModel.get(quiz));
 }
 

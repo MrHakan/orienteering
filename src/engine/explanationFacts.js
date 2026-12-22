@@ -278,7 +278,7 @@ export function viewExplanationFacts(q, model, shown, { alternatives, cameraFor 
     facts.observer = observerFacts(model, q.camera, q.correctLabel);
     const option = q.options.find((o) => o.label === q.closestLabel);
     if (option && !option.correct) {
-      const reason = (q.gen === 2 && twinExplanationReason(q.gen2?.primaryTwin, option.label))
+      const reason = (q.gen >= 2 && twinExplanationReason(q.gen2?.primaryTwin, option.label))
         || landmarkReason(model, items, q.camera, cameraFor(q, option))
         || skylineReason(alternatives.find((a) => a.label === option.label));
       facts.lookalike = { label: option.label, adjacent: adjacentCells(option.label, q.correctLabel), reason };

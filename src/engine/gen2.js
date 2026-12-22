@@ -23,7 +23,7 @@ function gridCellAt(x, y, size, divisions) {
 }
 
 /** Normalise the generation version parameter (1 = legacy byte-for-byte, 2 = gen2). */
-export const normaliseGen = (value) => Number(value) === 2 ? 2 : 1;
+export const normaliseGen = (value) => [2, 3].includes(Number(value)) ? Number(value) : 1;
 
 /**
  * Calibrated phone-legibility and fairness thresholds for master grid gen=2.
@@ -149,6 +149,24 @@ export const GEN2_FRIEND_THRESHOLDS = Object.freeze({
   maxBlockedFrac: 0.30,
   maxEdgeFrac: 0.30,
 });
+
+/**
+ * gen=3 = the gen=2 Grid search fitted to real viewers: closer decisive hills (episodes whose nearest decisive hill
+ * was 1300 m or more away were hardly ever solved) and answers spread over the outer ring and the interior.
+ * Resection and Friend have no gen=3 rules and use gen=2. gen=1 and gen=2 links keep their exact questions.
+ */
+export const GEN3_GRID_THRESHOLDS = Object.freeze({ ...GEN2_GRID_THRESHOLDS, maxPeakDist: 1600 });
+/** Nearest decisive hill (m): full bonus at NEAR, none at FAR. */
+export const GEN3_NEAR = 500, GEN3_FAR = 1300, GEN3_OUTER_SHARE = 0.42;
+export const nearHillScore = (peaks) => peaks?.length ? saturate((GEN3_FAR - Math.min(...peaks.map((p) => p.dist))) / (GEN3_FAR - GEN3_NEAR)) : 0;
+/** Which part of the grid a seed's answer should come from; a preference, never a reason to take an unfair view. */
+export function preferredRing(seed) {
+  let h = 2166136261;
+  for (const c of `ring:${seed}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13;
+  return (h >>> 0) / 4294967296 < GEN3_OUTER_SHARE ? 'outer' : 'inner';
+}
+export const ringOf = (row, column, divisions) => Math.min(row, column, divisions - 1 - row, divisions - 1 - column) === 0 ? 'outer' : 'inner';
 
 const round2 = (v) => Number.isFinite(v) ? +v.toFixed(2) : null;
 const round3 = (v) => Number.isFinite(v) ? +v.toFixed(3) : null;

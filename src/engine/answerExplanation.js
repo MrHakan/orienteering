@@ -223,7 +223,7 @@ export function buildAnswerExplanation(q, model = new TerrainModel({ ...q.terrai
   const alternatives = q.mode === 'friend' && q.grid ? friendGridAlternatives(q, model, shown)
     : q.options.filter(o => !o.correct).map(option => alternativeExplanation(q, model, shown, correct, option));
   const ranked = alternatives.filter(o => Number.isFinite(o.difference)).sort((a, b) => a.difference - b.difference || a.label.localeCompare(b.label));
-  const closestLabels = q.gen === 2 && q.gen2?.primaryTwin?.cell && q.closestLabel
+  const closestLabels = q.gen >= 2 && q.gen2?.primaryTwin?.cell && q.closestLabel
     ? [q.closestLabel, ...ranked.map(o => o.label).filter(l => l !== q.closestLabel)].slice(0, 3)
     : ranked.slice(0, 3).map(o => o.label);
   // Grid and Friend grid: public facts and the reasoning steps built only from them.

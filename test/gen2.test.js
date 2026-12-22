@@ -32,14 +32,16 @@ function makeSyntheticTerrain(hills, { size = 2000, n = 201, base = 100 } = {}) 
   return new TerrainModel({ size, n, heights, seed: 'synthetic-gen2' });
 }
 
-test('normaliseGen defaults to 1 and only enables 2 when explicitly requested', () => {
+test('normaliseGen defaults to 1 and only enables 2 or 3 when explicitly requested', () => {
   assert.equal(normaliseGen(undefined), 1);
   assert.equal(normaliseGen(null), 1);
   assert.equal(normaliseGen(1), 1);
   assert.equal(normaliseGen('1'), 1);
   assert.equal(normaliseGen('2'), 2);
   assert.equal(normaliseGen(2), 2);
-  assert.equal(normaliseGen(3), 1);
+  assert.equal(normaliseGen('3'), 3);
+  assert.equal(normaliseGen(3), 3);
+  assert.equal(normaliseGen(4), 1);
 });
 
 test('mutation-style rule isolation: every skyline phone-legibility rule independently rejects its failure mode', () => {
