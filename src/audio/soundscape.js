@@ -4,6 +4,7 @@
 // soundtrack. Noise comes from a seeded generator, so exports are repeatable.
 
 import { Random } from '../engine/rng.js';
+import { strikeTimes } from '../render/environment.js';
 
 /** A loopable noise buffer (white, or "pink-ish" by one-pole filtering). */
 export function noiseBuffer(ctx, seconds = 2, seed = 'noise', colour = 'white') {
@@ -95,7 +96,7 @@ export async function renderSoundtrack({ duration, weather = {}, cues = [], seed
   const ctx = new OfflineCtx(2, Math.ceil(48000 * duration), 48000);
   const master = ctx.createGain(); master.gain.value = 0.9; master.connect(ctx.destination);
   ambience(ctx, master, weather, { start: 0, duration, seed });
-  if (weather.storm) cue(ctx, master, 'thunder', Math.min(duration - 3, 3.2));
+  if (weather.storm) for (const t of strikeTimes(duration - 3)) cue(ctx, master, 'thunder', t + .8); // a strike about 270 m away
   for (const c of cues) cue(ctx, master, c.kind, c.t);
   // Fade in and out so loops and cuts never click.
   master.gain.setValueAtTime(0, 0); master.gain.linearRampToValueAtTime(0.9, 0.4);

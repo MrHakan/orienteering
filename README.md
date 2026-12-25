@@ -30,7 +30,7 @@ One-time setup: **Settings → Pages → Build and deployment → Source: GitHub
 
 - **Formats:** Reels/Story 9:16 (1080×1920) and Post 4:5 (1080×1350).
 - **Question image / Answer image (PNG):** for a carousel post, or a question plus answer pair.
-- **15 s video:** animated weather. **Passing clouds** are rounded cumulus lit from the sun's side, with their shadows drifting over the terrain; **overcast**, **drizzle**, **rain**, **storm** and **snow** close the sky with a stratus deck (soft, shadowless light; darker rolls and rain curtains in rain). Rain falls in four depth layers that lean with the wind and wets the ground, snow lies on gentle slopes while steep ones stay bare, **morning mist** pools in the valleys and leaves ridges and the skyline sharp, and **wind** sweeps bands through the grass. `hazeDistance()` / `visibilityFactor()` in `src/render/environment.js` give the haze the terrain shader uses, so tools can check that a clue stays visible. A countdown bar runs under the scene; optionally the last 3 s reveal the answer and the view wedge on the map.
+- **15 s video:** animated weather. **Passing clouds** are flat-based cumulus in rows that shrink towards the horizon, lit from the sun's side, with their shadows drifting over the terrain; **overcast**, **drizzle**, **rain**, **storm** and **snow** close the sky with a stratus deck (soft, shadowless light), each with its own character: smooth in drizzle, broken rolls in overcast, rain curtains under a darker base in rain, torn clouds with **lightning** in a storm. Rain falls in five depth layers and passing sheets that lean with the wind, and wets the ground most in the hollows, snow lies on gentle slopes while steep ones stay bare, **morning mist** drifts in banks through the valleys and leaves ridges and the skyline sharp, and **wind** sweeps bands through the grass. `hazeDistance()` / `visibilityFactor()` in `src/render/environment.js` give the haze the terrain shader uses, so tools can check that a clue stays visible. A countdown bar runs under the scene; optionally the last 3 s reveal the answer and the view wedge on the map.
 - **Frame:** handle/footer text, caption ("You are at A, B or C, facing north."), bearing tape.
 
 Weather is purely visual and never changes the terrain. Position puzzles keep their fixed viewpoint, friend videos follow the zoom sequence, and Bunny-hop trails follows the same terrain-selected run as the page.
@@ -101,7 +101,7 @@ Voids are filled from their neighbours, the centre 2 km (or the whole area when 
 
 ## Sound and vibration
 
-All sound is synthesised with WebAudio (`src/audio/`) — no audio files. Wind and rain beds follow the scene's weather (and the sniper's crosswind), storms add thunder, the sniper scope clicks as the rifle comes up and the shot echoes down the valley; answers get a chime or a low buzz and a short vibration on phones. **Sound & vibration** in the Map panel mutes everything; audio starts on the first tap or key (browsers block autoplay).
+All sound is synthesised with WebAudio (`src/audio/`) — no audio files. Wind and rain beds follow the scene's weather (and the sniper's crosswind), exported storms add thunder just after each flash, the sniper scope clicks as the rifle comes up and the shot echoes down the valley; answers get a chime or a low buzz and a short vibration on phones. **Sound & vibration** in the Map panel mutes everything; audio starts on the first tap or key (browsers block autoplay).
 
 Video exports carry the same soundtrack, rendered offline (48 kHz stereo) and encoded with WebCodecs: **AAC** where the browser can (what Instagram expects next to H.264), otherwise Opus, muxed as a second MP4 track. The real-time recorder fallback records it alongside. The export dialog's **Sound** switch turns it off.
 
@@ -387,7 +387,9 @@ The **Environment** panel controls the live scene: clear skies, passing clouds,
 overcast, light drizzle, rain, rainstorms, morning mist, snowfall and golden hour.
 Choose calm air, a light breeze or a strong breeze independently. Wind has smooth
 gusts, bends vegetation and changes the direction of rain and drifting snow;
-clouds cast moving shadows. Snow also settles visually on flatter ground.
+clouds cast moving shadows. Snow also settles visually on flatter ground. Lightning is a
+pure function of the clock (`lightning()` in `src/render/environment.js`): two short
+strikes every 13 s, never in a still image and never with reduced motion.
 
 **HD terrain texture** uses local 2K atlases of CC0 scanned grass, rock, soil and
 rocky meadow surfaces. Slope-dependent blending, world-space cliff projection,

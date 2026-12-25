@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CONDITIONS, DENSITIES, normaliseEnvironment, environmentFromWeather, weatherParams, windGust } from '../src/render/environment.js';
+import { CONDITIONS, DENSITIES, normaliseEnvironment, environmentFromWeather, weatherParams, windGust, lightning, strikeTimes } from '../src/render/environment.js';
 import { buildNatureMeshes, buildGroundCover, NATURE_STRIDE } from '../src/render/natureMesh.js';
 import { TerrainModel } from '../src/engine/terrainModel.js';
 import { surfaceElevation } from '../src/engine/terrainSurface.js';
@@ -252,4 +252,25 @@ test('closed-deck conditions set a stratus deck; broken-cloud ones do not', () =
   for (const id of ['clear', 'clouds', 'sunset']) assert.equal(weatherParams({ condition: id }).deck, 0, id);
   assert.equal(weatherParams({ condition: 'fog' }).mist, 1);
   assert.ok(weatherParams({ condition: 'storm' }).deckTone < weatherParams({ condition: 'overcast' }).deckTone);
+});
+
+test('lightning is deterministic, brief, matches its thunder and stays out of the still frames', () => {
+  const strikes = strikeTimes(30);
+  assert.deepEqual(strikes, strikeTimes(30)); assert.ok(strikes.length >= 3);
+  assert.ok(strikes.every((t, i) => !i || t - strikes[i - 1] > 3), 'far below three flashes a second');
+  for (let t = 0; t < 30; t += .01) {
+    const s = lightning(t), since = Math.min(...strikes.filter((x) => x <= t + 1e-9).map((x) => t - x), Infinity);
+    assert.deepEqual(s, lightning(t));
+    assert.ok(s.flash >= 0 && s.flash <= 1 && s.bolt >= 0 && s.bolt <= 1 && Math.abs(s.azimuth) < .45);
+    if (since > 1.001) assert.equal(s.flash + s.bolt, 0, `dark at ${t.toFixed(2)} s`);
+  }
+  for (const t of strikes) assert.ok(lightning(t + .04).flash > .4 && lightning(t + .04).bolt > .4);
+  // Stills: the opening frame, the 4 s frame, the 14 s frame; reduced motion holds the clock at 0.
+  for (const t of [0, .5, 1, 4, 14, NaN]) assert.equal(lightning(t).flash, 0);
+});
+
+test('every closed deck has its own character: smooth in drizzle and fog, torn in a storm', () => {
+  const form = (condition) => weatherParams({ condition }).deckForm;
+  for (const { id } of CONDITIONS) assert.ok(form(id) >= 0 && form(id) <= 1, id);
+  assert.ok(form('fog') < form('drizzle') && form('drizzle') < form('rain') && form('rain') < form('storm'));
 });
