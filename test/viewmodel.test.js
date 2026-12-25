@@ -2,7 +2,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import { KNIVES, normaliseAppearance, knifeClipTime, knifeOverlayRect } from '../src/render/knifeClips.js';
+import { KnifeViewModel } from '../src/render/knifeViewModel.js';
 import { TrailPlayback } from '../src/ui/trailPlayback.js';
+
+test('an export waits for its own seek, not for a finished event the preview left in the queue', async () => {
+  // Like a browser: `seeking` turns false first and the event follows in a later task.
+  class SlowVideo extends EventTarget {
+    seeking = false; readyState = 4; time = 0;
+    get currentTime() { return this.time; }
+    set currentTime(value) {
+      this.time = value; this.seeking = true; this.readyState = 1;
+      setTimeout(() => {
+        this.seeking = false; this.readyState = 4;
+        setTimeout(() => this.dispatchEvent(new Event('seeked')), 0);
+      }, 40);
+    }
+  }
+  const settings = { knife: 'butterfly' }, video = new SlowVideo(), uploads = [];
+  const model = Object.assign(Object.create(KnifeViewModel.prototype), { video, ready: Promise.resolve(),
+    clip: KNIVES.find((k) => k.id === 'butterfly'), options: normaliseAppearance(settings),
+    uploadFrame: () => uploads.push({ time: video.currentTime, seeking: video.seeking, readyState: video.readyState }) });
+  setTimeout(() => video.dispatchEvent(new Event('seeked')), 5); // the preview's seek is over, its event is still queued
+  await model.prepare(2, {});
+  assert.deepEqual(uploads, [{ time: knifeClipTime(2, {}, settings), seeking: false, readyState: 4 }]);
+});
 
 test('every offered knife has a real local clip; unsupported old cosmetics use Classic', async () => {
   assert.deepEqual(KNIVES.map(k => k.id), ['classic', 'default', 'butterfly']);
