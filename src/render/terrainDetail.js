@@ -14,8 +14,8 @@ function loadImage(file) {
 
 /** Lazily loaded, local assets. Each GL context owns its textures; decoded images are shared. */
 export class EnvironmentTextures {
-  /** arrays: also unpack each 2x2 material atlas into a texture array (WebGL2). */
-  constructor(gl, files, onReady = () => {}, { arrays = false } = {}) {
+  /** arrays: also unpack each 2x2 material atlas into a texture array (WebGL2). premultiply: alpha is opacity, keep hidden colours out of the mips. */
+  constructor(gl, files, onReady = () => {}, { arrays = false, premultiply = false } = {}) {
     this.gl = gl; this.loaded = false; this.disposed = false; this.textures = {}; this.arrays = {};
     for (const key of Object.keys(files)) {
       const texture = gl.createTexture(); this.textures[key] = texture;
@@ -33,8 +33,9 @@ export class EnvironmentTextures {
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.textures[key]);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       // Alpha stores roughness/AO, not opacity, in the surface atlases.
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.generateMipmap(gl.TEXTURE_2D);
       const ext = gl.getExtension('EXT_texture_filter_anisotropic');

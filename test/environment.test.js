@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CONDITIONS, DENSITIES, normaliseEnvironment, environmentFromWeather, weatherParams, windGust, lightning, strikeTimes } from '../src/render/environment.js';
-import { buildNatureMeshes, buildGroundCover, NATURE_STRIDE } from '../src/render/natureMesh.js';
+import { buildNatureMeshes, buildGroundCover, groundColor, terrainSkyline, NATURE_STRIDE, SKYLINE_BINS } from '../src/render/natureMesh.js';
 import { TerrainModel } from '../src/engine/terrainModel.js';
 import { surfaceElevation } from '../src/engine/terrainSurface.js';
 import { bakeRelief, reliefPixels, slopePixels } from '../src/render/reliefLight.js';
@@ -273,4 +273,36 @@ test('every closed deck has its own character: smooth in drizzle and fog, torn i
   const form = (condition) => weatherParams({ condition }).deckForm;
   for (const { id } of CONDITIONS) assert.ok(form(id) >= 0 && form(id) <= 1, id);
   assert.ok(form('fog') < form('drizzle') && form('drizzle') < form('rain') && form('rain') < form('storm'));
+});
+
+test('plants belong to the ground: woods keep off high ground and deserts, density only adds', () => {
+  const n = 33, size = 1024, heights = Float32Array.from({ length: n * n }, (_, k) => 30 + (k % n) * 3);
+  const model = new TerrainModel({ size, n, heights, seed: 'flora-check' });
+  const trees = (mesh) => {
+    const found = [];
+    for (let i = 0; i < mesh.length; i += NATURE_STRIDE) if (mesh[i + 15] >= 4 && mesh[i + 15] % 1 > .15) found.push(mesh[i + 10]);
+    return found;
+  };
+  for (const surface of TERRAIN_TEXTURES) {
+    const [light, moderate, heavy] = DENSITIES.map(({ id }) => buildNatureMeshes(model, { foliageDensity: id, natureDensity: id, surface }));
+    assert.ok(light.foliage.length < moderate.foliage.length && moderate.foliage.length < heavy.foliage.length, surface.id);
+    assert.ok(heavy.foliage.length / NATURE_STRIDE < 150000 && heavy.nature.length / NATURE_STRIDE < 300000, surface.id);
+    assert.ok(groundColor(surface).every((v) => v > 0 && v < 1));
+    const heights = trees(moderate.foliage);
+    if (surface.id === 'desert') assert.equal(heights.length, 0);
+    else { assert.ok(heights.length > 0, surface.id); assert.ok(Math.max(...heights) < model.min + (model.max - model.min) * .75, surface.id); }
+    // Every shadow belongs to a plant or stone that is drawn with it.
+    for (const key of ['foliage', 'nature']) assert.equal(moderate.shadows[key].length % (NATURE_STRIDE * 6), 0);
+  }
+});
+
+test('the horizon table that keeps plants below the skyline follows the terrain', () => {
+  const n = 65, size = 1024, heights = new Float32Array(n * n).fill(10);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (i > 48) heights[j * n + i] = 110; // a wall in the east
+  const model = new TerrainModel({ size, n, heights, seed: 'skyline-check' }), eye = { x: 512, y: 512, z: 12 };
+  const sky = terrainSkyline(model, eye), at = (deg) => sky[Math.floor(((deg > 180 ? deg - 360 : deg) / 360 + .5) * SKYLINE_BINS) % SKYLINE_BINS];
+  assert.equal(sky.length, SKYLINE_BINS); assert.ok(sky.every(Number.isFinite));
+  assert.ok(at(90) > .3 && at(90) < .5, `east ${at(90)}`);
+  assert.ok(at(270) < .1, `west ${at(270)}`);
+  assert.deepEqual(sky, terrainSkyline(model, eye));
 });

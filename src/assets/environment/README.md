@@ -19,8 +19,9 @@ neighbouring materials; WebGL1 samples the atlas directly.
 
 `foliage-atlas.webp` is an original AI-generated botanical atlas created for this
 project, 2048×2048 with alpha. Slots in row order: green meadow grass, dry meadow
-grass, fern, leafy shrub, Scots pine, pine branch. Crossed textured cards and
-branch layers provide depth; alpha testing provides terrain occlusion.
+grass, fern, leafy shrub, Scots pine, pine branch (unused). Crossed textured cards
+provide depth. It is uploaded with premultiplied alpha, so hidden colours never bleed
+into distant mips, and its edges use multisample coverage.
 
 All files are served from this repository; rendering uses no external asset API.
 

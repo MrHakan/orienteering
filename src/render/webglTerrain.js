@@ -10,7 +10,7 @@ import { windGust, densityProfile, hazeDistance, lightning } from './environment
 import { Random } from '../engine/rng.js';
 import { EnvironmentTextures, TERRAIN_MATERIAL_GLSL } from './terrainDetail.js';
 import { bakeRelief, reliefPixels, slopePixels } from './reliefLight.js';
-import { buildNatureMeshes, buildGroundCover, NATURE_STRIDE, NATURE_VERT, NATURE_FRAG } from './natureMesh.js';
+import { buildNatureMeshes, buildGroundCover, groundCoverKey, groundColor, terrainSkyline, NATURE_STRIDE, NATURE_VERT, NATURE_FRAG } from './natureMesh.js';
 import { WatchViewModel } from './watchViewModel.js';
 import { normaliseTextureMode, terrainTexture } from './terrainTextures.js';
 
@@ -326,17 +326,22 @@ void main() {
     c += vec3(1.0, .76, .42) * halo;
     c = mix(c, vec3(1.0, .95, .76), disk);
   }
-  // A small flock in the world sky, never over the ground or map.
+  // A small flock in the world sky, never over the ground or map: each quiz has its own place, course and size.
   if (uNature > 0.0 && elev > .03) {
+    float course = hash(vec2(uSkySeed, 3.0)) < .5 ? -1.0 : 1.0, scale = .75 + .6 * hash(vec2(uSkySeed, 7.0));
+    float lead = (hash(vec2(uSkySeed, 1.0)) - .5) * .5 - course * .05 + course * uTime * .010, height = .15 + .13 * hash(vec2(uSkySeed, 5.0));
     for (int i = 0; i < 8; i++) {
       float fi = float(i);
       if (fi >= uNature) continue;
-      float birdAz = uBirdHeading - .12 + fi * .027 + uTime * .006;
-      float dx = atan(sin(az - birdAz), cos(az - birdAz));
-      float dy = elev - (.20 + fi * .012 + sin(uTime * .45 + fi) * .008);
-      float wing = abs(dx) * (.4 + .45 * sin(uTime * 5.0 + fi));
-      float bird = (1.0 - smoothstep(.0012, .0028, abs(dy - wing))) * (1.0 - smoothstep(.006, .009, abs(dx)));
-      c = mix(c, vec3(.17, .2, .22), bird * .6);
+      // A loose V behind the leader, each bird a little out of line.
+      float rank = ceil(fi * .5), side = mod(fi, 2.0) * 2.0 - 1.0, own = hash(vec2(fi, uSkySeed)), span = .0085 * scale * (.85 + .3 * own);
+      float dx = sin(rel - lead + course * rank * .021 * scale + (own - .5) * .008) / span;
+      float dy = elev - height - side * rank * .007 * scale - (own - .5) * .006 - sin(uTime * .5 + fi) * .003;
+      if (abs(dx) > 1.0) continue;
+      // Wings beat in bursts, then glide.
+      float beat = sin(uTime * 7.0 + fi * 1.9) * smoothstep(-.2, .5, sin(uTime * .7 + own * 6.0)), a = abs(dx);
+      float wing = span * (a * (.30 + .55 * beat) - a * a * (.28 + .30 * beat)), thick = .00125 * scale * (1.0 - .75 * a);
+      c = mix(c, vec3(.13, .15, .17), .75 * (1.0 - smoothstep(thick * .5, thick + .0006, abs(dy - wing))));
     }
   }
   c = mix(c, uHorizon, uFog * .5);   // fog washes the sky out
@@ -559,7 +564,7 @@ export class TerrainRenderer {
   /** @param {import('../engine/terrainModel.js').TerrainModel} model */
   setTerrain(model, { seed = model.seed, world = model.meta?.world || 'classic' } = {}) {
     const gl = this.gl;
-    if (this.natureMeshes) for (const mesh of Object.values(this.natureMeshes)) gl.deleteBuffer(mesh.buffer);
+    if (this.natureMeshes) for (const mesh of Object.values(this.natureMeshes)) { gl.deleteBuffer(mesh.buffer); gl.deleteBuffer(mesh.shadow.buffer); }
     this.natureMeshes = null;
     if (this.groundCover) gl.deleteBuffer(this.groundCover.buffer);
     this.groundCover = null;
@@ -570,7 +575,7 @@ export class TerrainRenderer {
     this.textureSeed = seed;
     this.skySeed = new Random(`${seed}|sky`).range(0, 60); // every quiz gets its own clouds
     this.textureWorld = world;
-    this.textureMode = null;
+    this.textureMode = this.skyline = null;
     const L = model.size, n = model.n;
     const main = [];
     for (let j = 0; j < n; j++) main.push(j * model.cell);
@@ -588,33 +593,47 @@ export class TerrainRenderer {
     this.meshes.push(this.buildMesh(axis, axis, (x0, y0, x1, y1) => x0 >= s && y0 >= s && x1 <= L - s && y1 <= L - s, 0.6));
   }
 
+  /** The surface style for these settings; plants follow it, so it is known before either is built. */
+  updateSurface(environment) {
+    const mode = normaliseTextureMode(environment.texture);
+    if (mode === this.textureMode) return;
+    this.textureMode = mode;
+    this.terrainTexture = terrainTexture(this.textureSeed, mode, this.textureWorld);
+  }
+
   prepareEnvironment(environment, camera = null) {
     const gl = this.gl;
+    // Preparing without naming a style keeps the current one; only a frame may fall back to the seed's own.
+    if (environment.texture || !this.textureMode) this.updateSurface(environment);
     const redraw = () => { if (this.lastFrame && !this.disposed) this.render(this.lastFrame.camera, this.lastFrame.options); };
     if (environment.hd && !this.surfaceTextures) this.surfaceTextures = new EnvironmentTextures(gl, {
       albedo: 'surface-albedo-roughness.webp', normal: 'surface-normal-ao.webp',
     }, redraw, { arrays: this.webgl2 });
     if ((environment.foliage || environment.nature) && !this.plantTextures)
-      this.plantTextures = new EnvironmentTextures(gl, { foliage: 'foliage-atlas.webp' }, redraw);
+      this.plantTextures = new EnvironmentTextures(gl, { foliage: 'foliage-atlas.webp' }, redraw, { premultiply: true });
     const densities = { foliage: densityProfile(environment.foliageDensity).id, nature: densityProfile(environment.natureDensity).id };
-    const changed = ['foliage', 'nature'].filter(key => environment[key] && this.natureMeshes?.[key]?.density !== densities[key]);
+    const surface = this.terrainTexture, upload = (buffer, data, usage) => {
+      buffer ||= gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+      return { buffer, count: data.length / NATURE_STRIDE };
+    };
+    const changed = ['foliage', 'nature'].filter(key => environment[key]
+      && (this.natureMeshes?.[key]?.density !== densities[key] || this.natureMeshes[key].surface !== surface.id));
     if (changed.length) {
-      const data = buildNatureMeshes(this.model, { foliageDensity: densities.foliage, natureDensity: densities.nature });
+      const data = buildNatureMeshes(this.model, { foliageDensity: densities.foliage, natureDensity: densities.nature, surface });
       this.natureMeshes ||= {};
       for (const key of changed) {
-        const buffer = this.natureMeshes[key]?.buffer || gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, data[key], gl.STATIC_DRAW);
-        this.natureMeshes[key] = { buffer, count: data[key].length / NATURE_STRIDE, density: densities[key] };
+        const old = this.natureMeshes[key];
+        this.natureMeshes[key] = { ...upload(old?.buffer, data[key], gl.STATIC_DRAW), density: densities[key], surface: surface.id,
+          shadow: upload(old?.shadow.buffer, data.shadows[key], gl.STATIC_DRAW) };
       }
     }
-    if (environment.foliage && camera) {
-      const key = `${Math.floor(camera.x / 16)}:${Math.floor(camera.y / 16)}:${densities.foliage}`;
-      if (key !== this.groundCover?.key) {
-        const data = buildGroundCover(this.model, camera, 85, densities.foliage);
-        const buffer = this.groundCover?.buffer || gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer); gl.bufferData(gl.ARRAY_BUFFER, data.vertices, gl.DYNAMIC_DRAW);
-        this.groundCover = { buffer, count: data.vertices.length / NATURE_STRIDE, key };
-      }
+    if (environment.foliage && camera && groundCoverKey(camera, densities.foliage, surface) !== this.groundCover?.key) {
+      const data = buildGroundCover(this.model, camera, undefined, densities.foliage, surface);
+      this.groundCover = { ...upload(this.groundCover?.buffer, data.vertices, gl.DYNAMIC_DRAW), key: data.key };
+    }
+    if ((environment.foliage || environment.nature) && camera) {
+      const key = `${camera.x.toFixed(1)}:${camera.y.toFixed(1)}:${camera.z.toFixed(1)}`;
+      if (this.skyline?.key !== key) this.skyline = { key, data: terrainSkyline(this.model, camera) };
     }
   }
 
@@ -651,33 +670,46 @@ export class TerrainRenderer {
       environment.foliage || environment.nature ? this.plantTextures?.ready : null]);
   }
 
-  drawNature(projection, view, eye, sun, horizon, fogDensity, environment, weather, time, gust) {
-    if (!this.natureMeshes || (!environment.foliage && !environment.nature) || !this.plantTextures?.loaded) return;
-    const gl = this.gl, p = this.natureProg;
+  drawNature(projection, view, eye, sun, horizon, fogDensity, environment, weather, time, gust, flash) {
+    if (!this.natureMeshes || (!environment.foliage && !environment.nature) || !this.plantTextures?.loaded || !this.skyline) return;
+    const gl = this.gl, p = this.natureProg, hd = environment.hd && this.surfaceTextures?.loaded, whiteout = weather.whiteout;
     gl.useProgram(p);
     gl.uniformMatrix4fv(gl.getUniformLocation(p, 'uProj'), false, projection);
     gl.uniformMatrix4fv(gl.getUniformLocation(p, 'uView'), false, view);
-    for (const [key, value] of Object.entries({ uEye: eye, uSunDir: sun, uFogColor: horizon,
+    gl.uniform4fv(gl.getUniformLocation(p, 'uSkyline'), this.skyline.data);
+    for (const [key, value] of Object.entries({ uEye: eye, uSunDir: sun, uFogColor: horizon, uGround: groundColor(this.terrainTexture),
       uFriend: this.person ? [this.person.x, -this.person.y, 1] : [0, 0, 0] })) gl.uniform3fv(gl.getUniformLocation(p, key), value);
-    for (const [key, value] of Object.entries({ uFogDensity: fogDensity, uTime: time, uGust: gust,
-      uWet: weather.wet || 0, uSnow: weather.snow || 0, uDusk: weather.dusk || 0,
-      uHD: environment.hd && this.surfaceTextures?.loaded ? 1 : 0 })) gl.uniform1f(gl.getUniformLocation(p, key), value);
+    for (const [key, value] of Object.entries({ uFogDensity: fogDensity, uTime: time, uGust: gust, uFlash: flash,
+      uWet: weather.wet || 0, uSnow: weather.snow || 0, uDusk: weather.dusk || 0, uDeck: whiteout ? 0 : weather.deck || 0,
+      uMist: whiteout ? 0 : weather.mist || 0, uMapSize: this.model.size, uReliefNodes: this.relief?.n || 1,
+      uHD: hd ? 1 : 0 })) gl.uniform1f(gl.getUniformLocation(p, key), value);
     gl.uniform2fv(gl.getUniformLocation(p, 'uWind'), weather.wind || [0, 0]);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.plantTextures.textures.foliage);
-    gl.uniform1i(gl.getUniformLocation(p, 'uFoliage'), 0);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.surfaceTextures?.textures.albedo || this.placeholder);
-    gl.uniform1i(gl.getUniformLocation(p, 'uSurface'), 1);
+    gl.uniform2fv(gl.getUniformLocation(p, 'uHeightRange'), [this.model.min, this.model.max]);
+    [['uFoliage', this.plantTextures.textures.foliage], ['uSurface', this.surfaceTextures?.textures.albedo], ['uRelief', this.reliefTextures?.light]].forEach(([name, texture], unit) => {
+      gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture || this.placeholder);
+      gl.uniform1i(gl.getUniformLocation(p, name), unit);
+    });
     const names = ['aPos', 'aNormal', 'aColor', 'aRoot', 'aSway', 'aUV', 'aKind'];
     const sizes = [3, 3, 3, 3, 1, 2, 1], offsets = [0, 3, 6, 9, 12, 13, 15];
     const attrs = names.map(name => gl.getAttribLocation(p, name));
-    gl.disable(gl.CULL_FACE);
-    const meshes = ['foliage', 'nature'].filter(key => environment[key]).map(key => this.natureMeshes[key]);
-    if (environment.foliage && this.groundCover) meshes.push(this.groundCover);
-    for (const mesh of meshes) {
+    const draw = (mesh) => {
+      if (!mesh.count) return;
       gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buffer);
       attrs.forEach((a, i) => { gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, sizes[i], gl.FLOAT, false, NATURE_STRIDE * 4, offsets[i] * 4); });
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
-    }
+    };
+    gl.disable(gl.CULL_FACE);
+    const meshes = ['foliage', 'nature'].filter(key => environment[key]).map(key => this.natureMeshes[key]);
+    // Shadows first, blended onto the ground without writing depth.
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); gl.depthMask(false);
+    gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -8);
+    for (const mesh of meshes) draw(mesh.shadow);
+    gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true); gl.disable(gl.BLEND);
+    // Leaf edges use the multisample coverage: smooth outlines without sorting. The canvas stays opaque.
+    gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, false);
+    for (const mesh of meshes) draw(mesh);
+    if (environment.foliage && this.groundCover) draw(this.groundCover);
+    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE); gl.colorMask(true, true, true, true);
     attrs.forEach(a => gl.disableVertexAttribArray(a)); gl.enable(gl.CULL_FACE);
   }
 
@@ -770,12 +802,8 @@ export class TerrainRenderer {
    */
   render(camera, { weather = {}, environment = {}, time = 0, environmentTime = time, motion = {}, personMotion = {}, sunHeading = camera.heading, solar = null, watch = null, rifle = null, fogDistance = 0 } = {}) {
     if (!this.model) return;
-    const textureMode = normaliseTextureMode(environment.texture);
-    if (textureMode !== this.textureMode) {
-      this.textureMode = textureMode;
-      this.terrainTexture = terrainTexture(this.textureSeed, textureMode, this.textureWorld);
-    }
     this.lastFrame = { camera, options: { weather, environment, time, environmentTime, motion, personMotion, sunHeading, solar, watch } };
+    this.updateSurface(environment);
     this.prepareEnvironment(environment, camera);
     this.personMotion = personMotion;
     this.updatePersonMotion({ wave: personMotion.wave, time });
@@ -827,7 +855,7 @@ export class TerrainRenderer {
     gl.uniform1f(gl.getUniformLocation(this.sky, 'uCloud'), Math.max(cloud, wet * 0.9));
     gl.uniform2fv(gl.getUniformLocation(this.sky, 'uWind'), weather.cloudWind || wind);
     gl.uniform1f(gl.getUniformLocation(this.sky, 'uWet'), wet);
-    gl.uniform1f(gl.getUniformLocation(this.sky, 'uNature'), environment.nature ? densityProfile(environment.natureDensity).birds : 0);
+    gl.uniform1f(gl.getUniformLocation(this.sky, 'uNature'), environment.nature && !wet && !snow && !fogDistance ? densityProfile(environment.natureDensity).birds : 0);
     gl.uniform1f(gl.getUniformLocation(this.sky, 'uBirdHeading'), (weather.skyHeading ?? sunHeading) * Math.PI / 180);
     gl.uniform1f(gl.getUniformLocation(this.sky, 'uSolar'), solar ? 1 : 0);
     gl.uniform3fv(gl.getUniformLocation(this.sky, 'uSolarSun'), solar?.direction || [0, 1, 0]);
@@ -920,7 +948,7 @@ export class TerrainRenderer {
       gl.disableVertexAttribArray(aNor);
       gl.stencilFunc(gl.EQUAL, 1, 0xff);
       gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
-      this.drawNature(projection, view, eye, sun, horizon, fogDensity, environment, weather, environmentTime, gust);
+      this.drawNature(projection, view, eye, sun, horizon, fogDensity, environment, fogDistance ? { ...weather, whiteout: true } : weather, environmentTime, gust, strike.flash);
       gl.disable(gl.STENCIL_TEST);
       this.drawPerson(projection, view, eye, sun, horizon, fogDensity, camera);
     }
