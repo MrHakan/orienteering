@@ -74,7 +74,7 @@ export class KnifeViewModel {
     const options = normaliseAppearance(settings);
     this.options = options;
     if (this.clip?.id === options.knife) return;
-    this.releaseVideo(); this.clip = knifeClip(options); this.hasFrame = false; this.error = null; this.requestedTarget = null;
+    this.releaseVideo(); this.clip = knifeClip(options); this.hasFrame = false; this.error = null; this.requestedTarget = this.uploadedTarget = null;
     const video = this.video = document.createElement('video');
     video.muted = true; video.playsInline = true; video.preload = 'auto';
     video.src = new URL('../assets/knives/' + this.clip.file, import.meta.url).href;
@@ -94,7 +94,7 @@ export class KnifeViewModel {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.video);
-    this.hasFrame = true;
+    this.hasFrame = true; this.uploadedTarget = this.requestedTarget;
   }
 
   sync(time, motion) {
@@ -102,6 +102,8 @@ export class KnifeViewModel {
     if (!video || video.readyState < 2 || video.seeking) return;
     const target = knifeClipTime(time, motion, this.options);
     if (target !== this.requestedTarget && Math.abs(video.currentTime - target) > .45 / this.clip.fps) {
+      // The finished seek's event can still be queued (slow machine); seeking again now would drop its frame.
+      if (this.uploadedTarget !== this.requestedTarget) this.uploadFrame();
       this.requestedTarget = target; video.currentTime = target;
     }
   }
