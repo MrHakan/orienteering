@@ -397,14 +397,17 @@ normal/roughness/AO maps and terrain shadows keep detail visible at several
 distances. Sun shadows, sky openness, crests, hollows and drainage lines are baked once
 per terrain from the same elevation grid as the map (`src/render/reliefLight.js`), so
 valleys and spurs read at a distance without adding any landform. **Foliage** adds textured meadow grasses, ferns, leafy shrubs and pine
-trees, with dense nearby ground cover and anchored wind motion. **Nature** adds
-irregular boulders, ferns, wildflowers and distant birds. Vegetation is seeded from
+trees with ground shadows, dense nearby ground cover and anchored wind motion. Trees
+gather in groves on lower, gentler ground, and what grows follows the surface style:
+no trees in the desert, only low pines in alpine scree. Plants share the HD terrain's
+light, relief shadow, snow, haze and tone curve. **Nature** adds
+irregular boulders, ferns, wildflowers and distant birds (none in rain, snow or fog). Vegetation is seeded from
 the terrain, rests on the rendered ground, and uses the terrain depth buffer. All three are optional
 and off by default. These settings never modify elevations, contours or answers.
 
 Foliage and Nature each have an independent **Light / Moderate / Heavy** density
-selector. Light keeps a sparse subset of the seeded placements; Moderate preserves
-the original amount; Heavy adds another seeded layer. Nature density also controls
+selector. Light keeps a sparse subset of the seeded placements; Moderate is
+the standard amount; Heavy adds another seeded layer. Nature density also controls
 the bird flock size. Changing one category keeps the other category's placement
 unchanged. Density choices are remembered locally, survive toggling a category off,
 and carry into the export dialog, where they can be adjusted for PNGs and videos.
@@ -426,7 +429,8 @@ materials before capturing a frame. Ground cover streams in bounded, seeded worl
 cells, so replaying or seeking a clip restores the same plants. Plants are purely
 decorative and never hide the clue: they draw only over rendered terrain, so the
 skyline stays the exact terrain silhouette used by validation and answer
-explanations, and nothing is drawn within 3 m of the observer. Surface asset
+explanations. A tree that would stand against the sky is drawn lower or left out
+(`terrainSkyline()`), and nothing is drawn within about 2 m of the observer. Surface asset
 sources and licenses are recorded in `src/assets/environment/README.md`. The export
 dialog uses a smaller scene preview; PNG/video captures restore native resolution.
 

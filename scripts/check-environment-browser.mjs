@@ -256,8 +256,9 @@ try {
       if (c.renderer.lastFrame.options.environmentTime !== 4 || c.weather.snow !== 1) throw new Error('Export lost environment clock/settings');
       if (c.renderer.terrainTexture.id !== 'moss') throw new Error('Export lost selected texture');
       if (c.environment.foliageDensity !== 'heavy' || c.environment.natureDensity !== 'light'
-        || c.renderer.natureMeshes.foliage.count !== result.densities[2].foliage
-        || c.renderer.natureMeshes.nature.count !== result.densities[0].nature) throw new Error('Export lost density settings');
+        // Counts differ between styles (plants follow the ground), so compare the setting the meshes were built with.
+        || c.renderer.natureMeshes.foliage.density !== 'heavy' || c.renderer.natureMeshes.nature.density !== 'light'
+        || c.renderer.natureMeshes.foliage.surface !== 'moss') throw new Error('Export lost density settings');
       c.setOptions({ environment: { ...c.environment, texture: 'auto' } }); await c.drawFrameReady(4);
       if (JSON.stringify(c.renderer.terrainTexture) !== JSON.stringify(terrainTexture(q.seed))) throw new Error('Export auto texture differs from the live seed');
       c.setOptions({ environment: { ...c.environment, texture: 'moss' } }); await c.drawFrameReady(4);
