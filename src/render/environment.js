@@ -42,20 +42,21 @@ export function environmentFromWeather(selected = []) {
 export function weatherParams(selected, heading = 0) {
   const env = Array.isArray(selected) ? environmentFromWeather(selected) : normaliseEnvironment(selected);
   // cloud: broken cumulus cover; wet: rain-soaked ground; fog: distance haze; precipitation; snow cover;
-  // deck: a closed stratus layer (flat, shadowless light) and deckTone its brightness; mist: valley fog.
+  // deck: a closed stratus layer (flat, shadowless light), deckTone its brightness and deckForm how broken and
+  // rolling it looks; mist: valley fog. hazeDistance() reads fog, wet and deck: changing those changes difficulty.
   const presets = {
-    //         cloud wet  fog  precip snow deck tone mist
-    clear:    [0,    0,   0,   0,     0,   0,   .7,  0],
-    clouds:   [.65,  0,   0,   0,     0,   0,   .7,  0],
-    overcast: [.35,  0,   .12, 0,     0,   1,   .70, .1],
-    drizzle:  [.5,   .35, .18, .28,   0,   .95, .62, .3],
-    rain:     [.5,   1,   .22, .72,   0,   1,   .55, .35],
-    storm:    [.6,   1,   .55, 1,     0,   1,   .40, .45],
-    fog:      [.2,   0,   .85, 0,     0,   .75, .78, 1],
-    snow:     [.3,   0,   .12, 0,     1,   .85, .66, .15],
-    sunset:   [.35,  0,   0,   0,     0,   0,   .7,  0],
+    //         cloud wet  fog  precip snow deck tone mist form
+    clear:    [0,    0,   0,   0,     0,   0,   .7,  0,   0],
+    clouds:   [.65,  0,   0,   0,     0,   0,   .7,  0,   0],
+    overcast: [.35,  0,   .12, 0,     0,   1,   .74, .1,  .55],
+    drizzle:  [.5,   .35, .18, .28,   0,   .95, .67, .3,  .16],
+    rain:     [.5,   1,   .22, .72,   0,   1,   .52, .35, .45],
+    storm:    [.6,   1,   .55, 1,     0,   1,   .36, .45, 1],
+    fog:      [.2,   0,   .85, 0,     0,   .75, .80, 1,   .06],
+    snow:     [.3,   0,   .12, 0,     1,   .85, .54, .15, .30],
+    sunset:   [.35,  0,   0,   0,     0,   0,   .7,  0,   0],
   };
-  const [cloud, wet, fog, precipitation, snow, deck, deckTone, mist] = presets[env.condition];
+  const [cloud, wet, fog, precipitation, snow, deck, deckTone, mist, deckForm] = presets[env.condition];
   let speed = env.wind === 'strong' ? 11 : env.wind === 'breeze' ? 2.8 : 0;
   if (env.condition === 'storm') speed = Math.max(speed, 9);
   // Even calm cloudy skies drift slowly; vegetation only sways when there is wind.
@@ -63,7 +64,7 @@ export function weatherParams(selected, heading = 0) {
   const dir = ((Number.isFinite(heading) ? heading : 0) + 75) * Math.PI / 180;
   const vector = s => [Math.sin(dir) * s, Math.cos(dir) * s];
   return { cloud, wet, fog: Array.isArray(selected) && selected.includes('fog') ? 1 : fog, wind: vector(speed), cloudWind: vector(cloudSpeed),
-    rain: precipitation > 0, precipitation, snow, deck, deckTone, mist, dusk: env.condition === 'sunset' ? 1 : 0,
+    rain: precipitation > 0, precipitation, snow, deck, deckTone, deckForm, mist, dusk: env.condition === 'sunset' ? 1 : 0,
     skyHeading: Number.isFinite(heading) ? heading : 0,
     gusts: speed > 0, storm: env.condition === 'storm' };
 }
@@ -82,6 +83,29 @@ export function visibilityFactor(w, metres) {
 export function windGust(time = 0, strong = false) {
   const t = Number.isFinite(time) ? Math.max(0, time) : 0;
   return 1 + (strong ? .32 : .16) * (Math.sin(t * .83) * .65 + Math.sin(t * 1.71 + .8) * .35);
+}
+
+/** Lightning strikes repeat every 13 s; none falls near 0-1 s, 4 s or 14 s, where stills are taken. */
+const STORM_CYCLE = 13, STRIKES = [2.4, 9.1];
+
+/** Strike times (s) within a clip, for the thunder that follows each flash. */
+export function strikeTimes(duration) {
+  const times = [];
+  for (let start = 0; start < duration; start += STORM_CYCLE) for (const s of STRIKES) if (start + s < duration) times.push(start + s);
+  return times;
+}
+
+/** Storm light at `time`: flash 0..1 (one flicker, gone within a second), bolt 0..1 and its bearing from the view (rad). */
+export function lightning(time = 0) {
+  const t = Number.isFinite(time) ? Math.max(0, time) : 0, cycle = Math.floor(t / STORM_CYCLE), local = t - cycle * STORM_CYCLE;
+  for (let i = 0; i < STRIKES.length; i++) {
+    const s = local - STRIKES[i];
+    if (s < 0 || s > 1) continue;
+    const flash = Math.min(1, s / .03) * (.85 * Math.exp(-s * 11) + .55 * Math.exp(-(((s - .22) / .06) ** 2))) * (1 - s);
+    const n = cycle * STRIKES.length + i;
+    return { flash, bolt: s < .34 ? Math.min(1, flash * 1.6) : 0, azimuth: (n % 2 ? -1 : 1) * (.12 + .26 * ((n * .618 + .3) % 1)), index: n };
+  }
+  return { flash: 0, bolt: 0, azimuth: 0, index: 0 };
 }
 
 export function environmentAnimated(settings) {

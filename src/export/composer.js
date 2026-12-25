@@ -328,7 +328,7 @@ export class ExportComposer {
         this.easterFov = camera.fov;
         this.easterCameraKey = JSON.stringify(camera);
       }
-      this.easter.draw(ctx, t);
+      this.easter.draw(ctx, t, { flakes: !this.weather.precipitation && !this.weather.snow });
     }
     ctx.restore();
   }

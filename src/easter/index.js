@@ -39,13 +39,16 @@ export function createEasterEgg(plan, { seed, layout, frame, skyline, duration =
   return {
     key: plan.key, plan, stage, scene,
     /** Draws frame `elapsedSeconds`; returns false (touching nothing) when the layer is inactive. */
-    draw(ctx, elapsedSeconds) {
+    draw(ctx, elapsedSeconds, { flakes = true } = {}) {
       const env = envelope(elapsedSeconds, duration);
       if (env <= 0) return false;
-      ctx.save();
-      stage.clipFree(ctx);
-      scene.drawFree(ctx, elapsedSeconds, env);
-      ctx.restore();
+      // Winter's own flakes stay out of a scene that already has rain or snow; the sleigh still flies.
+      if (flakes || plan.key !== 'winter') {
+        ctx.save();
+        stage.clipFree(ctx);
+        scene.drawFree(ctx, elapsedSeconds, env);
+        ctx.restore();
+      }
       ctx.save();
       stage.clipSky(ctx);
       scene.drawSky(ctx, elapsedSeconds, env);

@@ -6,7 +6,8 @@ import { personVertices } from './personMesh.js';
 import { RifleViewModel } from './rifleViewModel.js';
 import { KnifeViewModel } from './knifeViewModel.js';
 import { FriendSprite } from './friendSprite.js';
-import { windGust, densityProfile, hazeDistance } from './environment.js';
+import { windGust, densityProfile, hazeDistance, lightning } from './environment.js';
+import { Random } from '../engine/rng.js';
 import { EnvironmentTextures, TERRAIN_MATERIAL_GLSL } from './terrainDetail.js';
 import { bakeRelief, reliefPixels, slopePixels } from './reliefLight.js';
 import { buildNatureMeshes, buildGroundCover, NATURE_STRIDE, NATURE_VERT, NATURE_FRAG } from './natureMesh.js';
@@ -78,6 +79,7 @@ uniform vec2 uCloudWind;
 uniform float uWet;     // 0..1 rain darkening
 uniform float uHD, uSnow, uDusk, uGust;
 uniform float uDeck, uMist; // closed cloud deck (flat light), valley mist
+uniform float uFlash;       // lightning, 0..1
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) {
@@ -115,7 +117,7 @@ void main() {
   }
   // Snow lies on gentle ground; steep slopes and some tussocks stay bare.
   float snowCover = uSnow * smoothstep(.5, .9, n.y + (vnoise(vec2(vWorld.x, -vWorld.z) / 13.0) - .5) * .32 - .12 * relief.form);
-  vec3 snowCol = vec3(.74, .78, .84); // leaves headroom so the light still models the slopes
+  vec3 snowCol = vec3(.80, .83, .88); // leaves headroom so the light still models the slopes
   col = mix(col, uHD > .5 ? pow(snowCol, vec3(2.2)) : snowCol, clamp(snowCover * 1.15, 0.0, .96));
   // Under a closed deck colours lose some saturation.
   col = mix(col, vec3(dot(col, vec3(.299, .587, .114))), .16 * uDeck * (1.0 - snowCover));
@@ -138,7 +140,7 @@ void main() {
   if (uCloud > 0.0) {
     vec2 cp = (vec2(vWorld.x, -vWorld.z) - uCloudWind * uTime * 6.0) / 520.0;
     float c = vnoise(cp) * 0.6 + vnoise(cp * 2.3) * 0.3 + vnoise(cp * 5.1) * 0.1;
-    shadow = smoothstep(0.62 - 0.35 * uCloud, 0.8 - 0.3 * uCloud, c) * uCloud * (1.0 - uDeck);
+    shadow = smoothstep(0.60 - 0.22 * uCloud, 0.70 - 0.22 * uCloud, c) * min(1.0, uCloud * 1.35) * (1.0 - uDeck);
   }
   // A closed deck hides the sun: soft, nearly shadowless light from the whole sky.
   float sun = 0.95 * (1.0 - 0.35 * uWet) * (1.0 - 0.6 * shadow) * (1.0 - 0.82 * uDeck * (1.0 - .45 * uSnow));
@@ -151,10 +153,10 @@ void main() {
     float visibility = mix(.22, 1.0, relief.sun);
     col *= 1.0 + .20 * relief.form;
     float occlusion = relief.open * relief.open * (1.0 + .14 * relief.form) * mix(.62, 1.0, material.ao);
-    vec3 skyLight = mix(vec3(.34, .42, .53), vec3(.50, .53, .56), uDeck) * (.70 + .30 * lightNormal.y) * occlusion;
+    vec3 skyLight = mix(mix(vec3(.34, .42, .53), vec3(.44, .38, .46), uDusk), vec3(.50, .53, .56), uDeck) * (.70 + .30 * lightNormal.y) * occlusion;
     // Light returned by the sunlit ground keeps shaded slopes readable on a phone.
     vec3 bounce = vec3(.10, .085, .06) * (1.0 - uDeck) * (1.0 - .5 * lightNormal.y);
-    vec3 direct = mix(vec3(1.18, 1.07, .90), vec3(1.30, .78, .44), uDusk) * sun * diff * visibility;
+    vec3 direct = mix(vec3(1.18, 1.07, .90), vec3(2.75, 1.42, .60), uDusk) * sun * diff * visibility;
     // A closed deck still lights slopes facing its brighter side, or the hills turn to paper cut-outs.
     direct += vec3(.30, .31, .32) * uDeck * (dot(lightNormal, normalize(uSunDir + vec3(0.0, .6, 0.0))) - .55);
     vec3 halfVector = normalize(uSunDir + normalize(uEye - vWorld));
@@ -170,13 +172,22 @@ void main() {
 
   // Wet ground reflects the sky at grazing angles.
   float graze = pow(1.0 - max(dot(n, normalize(uEye - vWorld)), 0.0), 4.0);
-  lit = mix(lit, uFogColor, graze * uWet * .28);
+  float sheen = graze * .28;
+  if (uHD > .5) sheen += (.10 + .5 * graze) * clamp(relief.flow * .8 + max(0.0, -relief.form) * .35, 0.0, 1.0); // water gathers in hollows
+  lit = mix(lit, uFogColor, min(sheen, .5) * uWet);
+  lit = lit * (1.0 + 1.1 * uFlash) + vec3(.030, .036, .050) * uFlash;
   float fog = 1.0 - exp(-pow(d * uFogDensity, 1.35));
   vec3 outCol = mix(lit, uFogColor, clamp(fog, 0.0, 1.0));
   // Valley mist: pools in low ground and thins with height, so ridges and the skyline stay sharp.
   float above = max(0.0, vWorld.y - uHeightRange.x);
   float mistDepth = 8.0 + .45 * (uHeightRange.y - uHeightRange.x);
-  float mist = uMist * (exp(-above / mistDepth) * .9 + .12) * (1.0 - exp(-d / 260.0));
+  // Two layers: a thin film over the slopes and a bank that fills the valley floors.
+  float mist = uMist * (exp(-above / mistDepth) * .52 + .06 + .62 * exp(-above / (.32 * mistDepth))) * (1.0 - exp(-d / 260.0));
+  if (uMist > 0.0) {
+    // Drifting banks instead of an even film: thicker here, thinner there, the same amount on average.
+    vec2 bank = (vec2(vWorld.x, -vWorld.z) - uCloudWind * uTime * 2.0) / 330.0 + vec2(uTime * .012, 0.0);
+    mist *= .45 + 1.1 * (vnoise(bank) * .65 + vnoise(bank * vec2(2.7, 3.1) + 5.0) * .35);
+  }
   outCol = mix(outCol, mix(uFogColor, vec3(.84, .86, .87), .5), clamp(mist, 0.0, .88));
   gl_FragColor = vec4(outCol, 1.0);
 }`;
@@ -203,7 +214,8 @@ uniform float uNature, uBirdHeading;
 uniform float uSolar;
 uniform vec3 uSolarSun;
 uniform vec3 uSunDir;                       // world (x east, y up, z = -north)
-uniform float uDeck, uDeckTone, uDusk, uFog, uStorm;
+uniform float uDeck, uDeckTone, uDeckForm, uDusk, uFog, uStorm;
+uniform float uSkySeed, uFlash, uBolt, uBoltAz, uBoltSeed;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vnoise(vec2 p) {
@@ -211,14 +223,15 @@ float vnoise(vec2 p) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
+const mat2 OCTAVE = mat2(1.62, 1.22, -1.22, 1.62); // turns each octave, so no square lattice shows
 float fbm(vec2 p) {
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 5; i++) { s += a * vnoise(p); p *= 2.03; a *= 0.5; }
+  for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = OCTAVE * p; a *= 0.5; }
   return s;
 }
 float fbm4(vec2 p) {
   float s = 0.0, a = 0.5;
-  for (int i = 0; i < 4; i++) { s += a * vnoise(p); p *= 2.07; a *= 0.5; }
+  for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = OCTAVE * p; a *= 0.5; }
   return s;
 }
 
@@ -242,36 +255,69 @@ void main() {
   vec2 dir = vec2(sin(az), cos(az));
   float dist = 1.0 / max(sin(max(elev, 0.0)), 0.025);   // distance along the cloud layer, in deck heights
   vec2 drift = uWind * uTime * 0.012;
-  float farFade = exp(-dist * 0.035);
-  if (uCloud > 0.0 && elev > 0.0) {
-    // Cumulus: domain-warped noise gives rounded, clumped shapes instead of streaks.
-    vec2 p = dir * dist * 0.8 - drift;
-    vec2 w = vec2(fbm4(p * .5 + 3.1), fbm4(p * .5 - 1.7));
-    float n = fbm(p + w * .8);
-    float cover = smoothstep(0.6 - 0.3 * uCloud, 0.72 - 0.24 * uCloud, n);
-    // Self-shadowing: where the cloud is denser towards the sun, this side is in shade.
-    vec2 sd = normalize(vec2(sunDir.x, -sunDir.z) + vec2(1e-4));
-    float n2 = fbm(p + w * .8 + sd * 0.3);
-    float lit = clamp(0.58 + (n - n2) * 3.6, 0.0, 1.0);
-    float thick = smoothstep(.55, 1.0, n);
-    vec3 shade = mix(vec3(.52, .56, .62), vec3(.34, .37, .42), clamp(uWet + uStorm * .5, 0.0, 1.0));
-    vec3 bright = mix(vec3(.98, .98, .97), sunCol, .3 + .45 * uDusk) * (1.0 - .3 * uWet);
-    vec3 cloudCol = mix(shade, bright, lit * (1.0 - .4 * thick));
-    cloudCol = mix(c, cloudCol, farFade * .85 + .15);   // distant clouds dissolve into the haze
-    c = mix(c, cloudCol, cover * smoothstep(0.0, 0.05, elev) * .97);
+  float rel = atan(sin(az - uBirdHeading), cos(az - uBirdHeading)); // bearing from the quiz's own view: no jump at north
+  float across = uWind.x * cos(uHeading) - uWind.y * sin(uHeading);
+  float lowDist = 1.0 / (sin(max(elev, 0.0)) + .07);                // flattened dome: keeps shapes near the horizon
+  c = mix(c, vec3(.84, .50, .44), uDusk * open * exp(-pow((elev - .10) / .11, 2.0)) * .45);
+  if (uDeck < .7 && elev > 0.0) {
+    // High, thin ice cloud: streaks, never enough to grey the sky.
+    vec2 p = mat2(.86, .5, -.5, .86) * (dir * lowDist) * vec2(.34, 1.25) + uSkySeed - drift * .3;
+    float veil = smoothstep(.46, .85, fbm4(p + fbm4(p * .7 + 4.0) * .9));
+    c = mix(c, mix(vec3(.93, .95, .97), sunCol, .75 * uDusk), veil * (.30 + .25 * uDusk) * smoothstep(.02, .12, elev) * open);
+  }
+  if (uCloud > 0.0 && uDeck < .7 && elev > 0.0) {
+    // Cumulus in four rows, far to near. This low over the horizon a cloud is seen from the side: flat base,
+    // rounded top, lit on the side that faces the sun.
+    float sunSide = sin(atan(sunDir.x, -sunDir.z) - az);
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i), base = .020 * pow(2.25, fi), size = base * 1.1 + .024;
+      float v = (elev - base) / size;
+      if (v < -.15 || v > 1.35) continue;
+      float u = rel / size * .62 - across * uTime * .0011 / .16 + fi * 17.3 + uSkySeed;
+      float group = vnoise(vec2(u * .55, fi * 5.1 + uSkySeed));
+      vec2 p = vec2(u, v * .8 + fi * 7.7) * 1.9;
+      p += (vnoise(p * .8 + 2.0) - .5) * .7;
+      float shape = fbm(p);
+      float body = shape * 1.25 + group * .95 - 1.22 + uCloud * .52 - max(v, 0.0) * .50 - max(0.0, v - .55) * 1.5;
+      float cover = smoothstep(0.0, .13, body) * smoothstep(-.09, .05, v + (shape - .5) * .16);
+      if (cover < .004) continue;
+      float toSun = fbm4(p + vec2(sunSide * .30, .26));
+      float lit = clamp(.34 + (shape - toSun) * 2.3 + v * .62, 0.0, 1.0);
+      vec3 shade = mix(vec3(.55, .60, .67), vec3(.50, .40, .46), uDusk);
+      vec3 bright = mix(vec3(1.0, .99, .97), vec3(1.0, .70, .42), uDusk);
+      vec3 cloudCol = mix(shade, bright, lit * (1.0 - .25 * smoothstep(.5, 1.0, body)));
+      cloudCol = mix(cloudCol, c, .62 * exp(-fi * .85));            // the far rows sink into the haze
+      c = mix(c, cloudCol, cover * .96 * smoothstep(0.0, .02, elev));
+    }
   }
   if (uDeck > 0.0) {
-    // Stratus deck: a closed, softly modulated layer with darker rolls in rain.
-    vec2 q = dir * dist * 0.5 - drift * .5;
-    float s = fbm(q);
-    float rolls = fbm4(q * vec2(3.2, 1.4) + 7.0);
-    float tone = uDeckTone * (0.74 + 0.42 * s - (0.10 + 0.18 * clamp(uWet + uStorm, 0.0, 1.0)) * rolls);
-    vec3 deck = vec3(tone) * vec3(.97, 1.0, 1.04);
-    deck = mix(deck, uHorizon, 1.0 - exp(-dist * .05));
-    // Rain curtains hanging from the deck near the horizon.
-    float shaft = smoothstep(.42, .78, fbm4(vec2(az * 9.0 + uTime * .01, .5))) * (1.0 - smoothstep(0.0, 0.10, elev));
-    deck = mix(deck, deck * .8, shaft * clamp(uWet - .3, 0.0, 1.0) * .9);
+    // Closed deck. deckForm sets its character: a smooth sheet (drizzle, snow), broken rolls (overcast, rain),
+    // heavy torn bases (storm).
+    vec2 q = dir * lowDist * .62 + uSkySeed - drift * (.5 + uStorm);
+    vec2 bend = vec2(fbm4(q * .7 + 3.1), fbm4(q * .7 - 1.7));
+    float s = fbm(q * vec2(1.0, 1.15) + bend * (.6 + 1.4 * uDeckForm));
+    float rolls = 1.0 - abs(2.0 * fbm4(q * 1.7 + bend * 2.2) - 1.0);
+    float tone = uDeckTone * (1.0 + uDeckForm * ((s - .48) * 1.7 - (rolls - .78) * .75) + (s - .48) * .22);
+    vec3 deck = vec3(tone) * mix(vec3(.97, 1.0, 1.04), vec3(.90, .99, 1.07), uStorm);
+    deck = mix(deck, uHorizon, (1.0 - exp(-dist * .05)) * (1.0 - .35 * uDeckForm));
+    // Clear air under the cloud base: a paler band that sets off the skyline.
+    deck += vec3(.105, .110, .095) * exp(-max(elev, 0.0) * mix(15.0, 7.5, uStorm)) * max(uStorm * 1.7, .55 * uWet);
+    // Rain curtains hang from the base and lean with the wind.
+    float curtain = fbm4(vec2(rel * 8.0 + elev * across * .5 - across * uTime * .006 + uSkySeed, .5 + uTime * .02));
+    deck *= 1.0 - .30 * smoothstep(.40, .72, curtain) * (1.0 - smoothstep(.02, .20, elev)) * clamp(uWet - .2, 0.0, 1.0);
     c = mix(c, deck, uDeck * smoothstep(-0.01, 0.03, elev));
+  }
+  if (uFlash > 0.0) {
+    float x = rel - uBoltAz;
+    c += vec3(.36, .40, .50) * uFlash * (.25 + .75 * exp(-x * x * 7.0)) * (.55 + .9 * fbm4(vec2(rel * 5.0, elev * 9.0) + uBoltSeed));
+    if (uBolt > 0.0 && elev < .34) {
+      // One jagged channel and a side branch; the hills cover its foot.
+      float jag = (vnoise(vec2(elev * 24.0, uBoltSeed)) - .5) * .11 + (vnoise(vec2(elev * 85.0, uBoltSeed + 9.0)) - .5) * .028;
+      float fork = x - jag - max(0.0, .15 - elev) * .62 - (vnoise(vec2(elev * 60.0, uBoltSeed + 4.0)) - .5) * .03;
+      float main = abs(x - jag), side = elev < .15 ? abs(fork) : 1.0;
+      float bolt = (1.0 - smoothstep(.0009, .0026, main)) + .55 * (1.0 - smoothstep(.0006, .0018, side)) + .30 * exp(-main * 55.0);
+      c += vec3(.86, .90, 1.0) * bolt * uBolt * (1.0 - smoothstep(.20, .34, elev));
+    }
   }
   if (uSolar > .5 && elev > 0.0) {
     float angle = acos(clamp(dot(ray, normalize(uSolarSun)), -1.0, 1.0));
@@ -297,52 +343,64 @@ void main() {
   gl_FragColor = vec4(c, 1.0);
 }`;
 
-// One precipitation layer for both live play and exports. Far, middle and near
-// particles fall at different speeds, with camera-relative wind and soft edges.
+// One precipitation layer for both live play and exports. Drops and flakes fall in depth layers (z: 0 far, 1 near)
+// with their own size, speed and focus. Every column has its own phase and pace, so no grid or rhythm shows.
 const WEATHER_FRAG = `
 precision highp float;
 varying vec2 vNdc;
 uniform vec2 uResolution;
 uniform float uTime, uRain, uSnow, uAcross, uGust;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float rainLayer(vec2 s, float z, float layer) {
+  float slant = clamp(uAcross * (.024 + .012 * z) * uGust, -.7, .7);
+  float cols = mix(64.0, 13.0, z), rows = mix(4.4, 1.5, z);
+  float x = (s.x + s.y * slant) * cols + layer * 31.7, column = floor(x);
+  float own = hash(vec2(column, layer * 7.1 + 3.0));
+  float y = (s.y + uTime * mix(1.5, 3.3, z) * (.85 + .3 * own)) * rows + own * 19.0;
+  vec2 id = vec2(column, floor(y)), cell = vec2(fract(x), fract(y));
+  float wide = max(.0009 + .0011 * z, .6 / uResolution.y) * cols;
+  float len = mix(.055, .17, z) * rows * mix(.35, 1.0, uRain) * (.7 + .6 * hash(id + 5.3));
+  float cx = .2 + .6 * hash(id + 11.7), cy = hash(id + 29.3) * (1.0 - len);
+  // Bright head, fading tail.
+  float body = smoothstep(cy, cy + .015, cell.y) * (1.0 - smoothstep(cy + len * .2, cy + len, cell.y));
+  return step(hash(id + layer * 73.0), uRain * mix(.62, .34, z)) * body
+    * (1.0 - smoothstep(wide * .35, wide, abs(cell.x - cx))) * mix(.17, .36, z);
+}
+float snowLayer(vec2 s, float z, float layer) {
+  float scale = mix(34.0, 4.4, sqrt(z));
+  vec2 p = s + vec2(-uAcross * mix(.006, .028, z), mix(.05, .25, z)) * uTime;
+  p = p * scale + layer * 19.3;
+  p.y += hash(vec2(floor(p.x), layer)) * 7.0;
+  vec2 id = floor(p), cell = fract(p);
+  float own = hash(id + 17.0), turn = uTime * (.5 + own) + own * 6.28;
+  vec2 center = .5 + (vec2(hash(id + 13.0), hash(id + 31.0)) - .5) * .34 + vec2(sin(turn), .4 * cos(turn * .7)) * .13;
+  float radius = max(.0011 + .0050 * z * z, .55 / uResolution.y) * scale * (.7 + .6 * own);
+  float soft = radius * mix(.45, 1.0, z);                 // near flakes are out of focus
+  return step(hash(id + layer * 57.0), uSnow * mix(.52, .24, z)) * mix(.80, .40, z)
+    * (1.0 - smoothstep(radius - soft * .6, radius + soft, length(cell - center)));
+}
 void main() {
   vec2 uv = vNdc * .5 + .5;
   vec2 screen = vec2(uv.x * uResolution.x / uResolution.y, uv.y);
   float rain = 0.0, snow = 0.0;
-  for (int i = 0; i < 4; i++) {
-    float layer = float(i);                          // 0 = far, 3 = near
-    // Rain: far drops are fine and dense, near ones longer (motion blur), wider and faster; all lean with the wind.
-    float scale = 46.0 - layer * 9.0;
-    float speed = 1.6 + layer * .9;
-    float slant = clamp(uAcross * (.018 + layer * .012) * uGust, -.6, .6);
-    vec2 p = vec2(screen.x + screen.y * slant + layer * .37, screen.y + uTime * speed);
-    vec2 id = floor(p * vec2(scale, scale * .35));
-    vec2 cell = fract(p * vec2(scale, scale * .35));
-    float seed = hash(id + layer * 73.0);
-    float cx = .15 + .7 * hash(id + 11.7);
-    float len = .25 + .08 * layer;
-    float cy = .05 + (.9 - len) * hash(id + 29.3);
-    float w = .010 + .009 * layer;
-    float streak = (1.0 - smoothstep(w * .35, w, abs(cell.x - cx)))
-                 * smoothstep(cy, cy + .06, cell.y) * (1.0 - smoothstep(cy + len - .1, cy + len, cell.y));
-    rain += streak * step(seed, uRain * (.30 + .08 * (3.0 - layer))) * (.07 + .05 * layer);
-
-    // Snow: soft flakes, larger and faster when near, swaying as they fall.
-    float sscale = 30.0 - layer * 5.5;
-    vec2 sp = screen;
-    sp.x -= uAcross * uTime * (.008 + layer * .006);
-    sp.x += sin(uTime * (.5 + layer * .15) + screen.y * 5.0 + layer * 1.7) * (.012 + layer * .006);
-    sp.y += uTime * (.06 + layer * .05);
-    vec2 sid = floor(sp * sscale), sc = fract(sp * sscale);
-    vec2 center = vec2(.25 + .5 * hash(sid + 13.0), .25 + .5 * hash(sid + 31.0));
-    float radius = (.025 + .03 * hash(sid + 17.0)) * (.6 + layer * .25);
-    float soft = .02 + layer * .03;
-    snow += (1.0 - smoothstep(radius - soft, radius + soft, length(sc - center)))
-          * step(hash(sid + layer * 57.0), .22 * uSnow) * (.22 + .12 * layer);
+  if (uRain > 0.0) {
+    for (int i = 0; i < 5; i++) {
+      float layer = float(i);
+      if (uRain < .5 && i > 2) continue;                  // drizzle: only fine, distant drops
+      rain += rainLayer(screen, layer / 4.0, layer);
+    }
+    // Rain comes in sheets: denser and thinner bands pass with the gusts.
+    rain *= .62 + .76 * vnoise(vec2(screen.x * 1.4 + uAcross * uTime * .06, uTime * .4));
   }
-  float veil = uRain * .05;                          // rain softens contrast a little
-  float alpha = clamp(rain + snow + veil, 0.0, .7);
-  gl_FragColor = vec4(mix(vec3(.80, .84, .88), vec3(.96, .97, 1.0), min(1.0, snow * 3.0)), alpha);
+  if (uSnow > 0.0) for (int i = 0; i < 6; i++) snow += snowLayer(screen, float(i) / 5.0, float(i));
+  float veil = uRain * .05;                               // rain softens contrast a little
+  float alpha = clamp(rain + snow + veil, 0.0, .8);
+  gl_FragColor = vec4(mix(vec3(.80, .84, .88), vec3(.97, .98, 1.0), min(1.0, snow * 3.0)), alpha);
 }`;
 
 /** [near, far] view-depth ranges, drawn in order (see render()). */
@@ -510,6 +568,7 @@ export class TerrainRenderer {
     for (const m of this.meshes) { gl.deleteBuffer(m.vbo); gl.deleteBuffer(m.ibo); }
     this.model = model;
     this.textureSeed = seed;
+    this.skySeed = new Random(`${seed}|sky`).range(0, 60); // every quiz gets its own clouds
     this.textureWorld = world;
     this.textureMode = null;
     const L = model.size, n = model.n;
@@ -732,7 +791,8 @@ export class TerrainRenderer {
     const fwd = [Math.sin(hd) * Math.cos(pt), Math.sin(pt), -Math.cos(hd) * Math.cos(pt)];
     const { cloud = 0, wind = [0, 0], wet = 0, fog = 0 } = weather;
     const { snow = 0, dusk = 0, deck = 0, mist = 0 } = weather;
-    const deckTone = weather.deckTone ?? .7;
+    const deckTone = weather.deckTone ?? .7, storm = weather.storm && !fogDistance;
+    const strike = storm ? lightning(environmentTime) : { flash: 0, bolt: 0, azimuth: 0, index: 0 };
     const gust = weather.gusts ? windGust(environmentTime, Math.hypot(...wind) > 5) : 1;
     const grey = [0.52, 0.55, 0.58];
     const mixc = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -743,6 +803,7 @@ export class TerrainRenderer {
     if (dusk) { horizon = mixc(horizon, [.78, .53, .34], dusk * .8); zenith = mixc(zenith, [.29, .34, .47], dusk); }
     if (fogDistance) { horizon = [0.68, 0.7, 0.71]; zenith = [0.62, 0.65, 0.67]; } // milky whiteout
     if (weather.storm) { horizon = mixc(horizon, [.31, .36, .4], .6); zenith = mixc(zenith, [.23, .28, .33], .65); }
+    if (strike.flash) horizon = mixc(horizon, [.62, .67, .76], strike.flash * .45);
 
     // Low sun from the side of the view direction: cross-lighting reveals slopes.
     const sunAz = ((sunHeading + 125) * Math.PI) / 180, sunEl = ((27 - dusk * 17) * Math.PI) / 180;
@@ -771,7 +832,8 @@ export class TerrainRenderer {
     gl.uniform1f(gl.getUniformLocation(this.sky, 'uSolar'), solar ? 1 : 0);
     gl.uniform3fv(gl.getUniformLocation(this.sky, 'uSolarSun'), solar?.direction || [0, 1, 0]);
     gl.uniform3fv(gl.getUniformLocation(this.sky, 'uSunDir'), sun);
-    for (const [key, value] of Object.entries({ uDeck: fogDistance ? 0 : deck, uDeckTone: deckTone, uDusk: dusk, uFog: fogDistance ? 1 : fog, uStorm: weather.storm ? 1 : 0 }))
+    for (const [key, value] of Object.entries({ uDeck: fogDistance ? 0 : deck, uDeckTone: deckTone, uDusk: dusk, uFog: fogDistance ? 1 : fog, uStorm: weather.storm ? 1 : 0,
+      uDeckForm: weather.deckForm ?? .4, uSkySeed: this.skySeed || 0, uFlash: strike.flash, uBolt: strike.bolt, uBoltAz: strike.azimuth, uBoltSeed: strike.index * 7.3 + (this.skySeed || 0) }))
       gl.uniform1f(gl.getUniformLocation(this.sky, key), value);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disableVertexAttribArray(sp);
@@ -811,6 +873,7 @@ export class TerrainRenderer {
     gl.uniform1f(gl.getUniformLocation(p, 'uDeck'), fogDistance ? 0 : deck);
     gl.uniform1f(gl.getUniformLocation(p, 'uMist'), fogDistance ? 0 : mist);
     gl.uniform1f(gl.getUniformLocation(p, 'uGust'), gust);
+    gl.uniform1f(gl.getUniformLocation(p, 'uFlash'), strike.flash);
     gl.uniform1i(gl.getUniformLocation(p, 'uAlbedo'), 0);
     gl.uniform1i(gl.getUniformLocation(p, 'uNormalMap'), 1);
     gl.uniform1i(gl.getUniformLocation(p, 'uRelief'), 2);
