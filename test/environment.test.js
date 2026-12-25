@@ -4,7 +4,7 @@ import { CONDITIONS, DENSITIES, normaliseEnvironment, environmentFromWeather, we
 import { buildNatureMeshes, buildGroundCover, NATURE_STRIDE } from '../src/render/natureMesh.js';
 import { TerrainModel } from '../src/engine/terrainModel.js';
 import { surfaceElevation } from '../src/engine/terrainSurface.js';
-import { terrainHeightPixels } from '../src/render/terrainDetail.js';
+import { bakeRelief, reliefPixels, slopePixels } from '../src/render/reliefLight.js';
 import { TERRAIN_TEXTURES, terrainTexture, normaliseTextureMode } from '../src/render/terrainTextures.js';
 
 test('environment preferences recover safely from stale or malformed storage', () => {
@@ -209,17 +209,26 @@ test('ground-cover densities preserve original plants, invalidate the cache and 
   }
 });
 
-test('HD lighting height texture preserves elevations and leaves geometry unchanged', () => {
-  const n = 17, size = 1024, heights = Float32Array.from({ length: n * n }, (_, k) => 22 + Math.sin(k * .5) * 15);
-  const before = heights.slice(), model = new TerrainModel({ size, n, heights, seed: 'hd-height' });
-  const pixels = terrainHeightPixels(model);
-  for (let y = 0; y < 256; y += 7) for (let x = 0; x < 256; x += 7) {
-    const k = (y * 256 + x) * 4;
-    const reconstructed = model.min + ((pixels[k] << 8) + pixels[k + 1]) / 65535 * (model.max - model.min);
-    assert.ok(Math.abs(reconstructed - surfaceElevation(model, x / 255 * size, y / 255 * size)) < .001);
-    assert.equal(pixels[k + 3], 255);
-  }
+test('relief light reads the real terrain: neutral on flat ground, shadows behind a ridge, heights untouched', () => {
+  const n = 65, size = 1024, cell = size / (n - 1), low = Math.sin(10 * Math.PI / 180), flatPart = Math.cos(10 * Math.PI / 180);
+  const eastSun = [flatPart, low, 0], westSun = [-flatPart, low, 0];
+  const flat = reliefPixels(bakeRelief(new TerrainModel({ size, n, heights: new Float32Array(n * n).fill(20), seed: 'flat' })), eastSun);
+  for (let k = 0; k < n * n; k++) assert.deepEqual([...flat.subarray(k * 4, k * 4 + 4)], [255, 255, 128, 0]);
+
+  // A north-south ridge, 80 m high, in the middle of the map.
+  const heights = Float32Array.from({ length: n * n }, (_, k) => 20 + 80 * Math.exp(-(((k % n) * cell - 512) ** 2) / 3200));
+  const before = heights.slice(), relief = bakeRelief(new TerrainModel({ size, n, heights, seed: 'ridge' }));
   assert.deepEqual(heights, before);
+  const at = (pixels, x, channel) => pixels[(32 * n + Math.round(x / cell)) * 4 + channel];
+  const east = reliefPixels(relief, eastSun), copy = east.slice();
+  assert.equal(at(east, 400, 0), 0); assert.equal(at(east, 624, 0), 255);
+  assert.ok(at(east, 512, 2) > 200, 'crest'); assert.ok(at(east, 400, 1) < at(east, 512, 1), 'the crest sees more sky');
+  const west = reliefPixels(relief, westSun, east);
+  assert.equal(west, east, 'a moved sun reuses the pixels');
+  assert.equal(at(west, 400, 0), 255); assert.equal(at(west, 624, 0), 0);
+  for (let k = 0; k < copy.length; k++) if (k % 4) assert.equal(west[k], copy[k]);
+  const slope = slopePixels(relief);
+  assert.ok(at(slope, 480, 0) > 128 && at(slope, 544, 0) < 128, 'slope rises to the crest from both sides');
 });
 
 test('haze distance and clue visibility follow the weather and match the terrain fog curve', async () => {

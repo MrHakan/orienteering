@@ -14,6 +14,8 @@ Two 2048×2048 WebP atlases pack four 1024×1024 cells (`cellSize` in
 `materials.json`): a 1008×1008 material inside eight-pixel wrapped gutters
 (`padding`). RGB stores diffuse color/OpenGL tangent normals; alpha stores
 roughness/ambient occlusion respectively. Upload without premultiplying alpha.
+WebGL2 copies the cells into a texture array on the GPU, so distant mips never mix
+neighbouring materials; WebGL1 samples the atlas directly.
 
 `foliage-atlas.webp` is an original AI-generated botanical atlas created for this
 project, 2048×2048 with alpha. Slots in row order: green meadow grass, dry meadow

@@ -392,7 +392,9 @@ clouds cast moving shadows. Snow also settles visually on flatter ground.
 **HD terrain texture** uses local 2K atlases of CC0 scanned grass, rock, soil and
 rocky meadow surfaces. Slope-dependent blending, world-space cliff projection,
 normal/roughness/AO maps and terrain shadows keep detail visible at several
-distances. **Foliage** adds textured meadow grasses, ferns, leafy shrubs and pine
+distances. Sun shadows, sky openness, crests, hollows and drainage lines are baked once
+per terrain from the same elevation grid as the map (`src/render/reliefLight.js`), so
+valleys and spurs read at a distance without adding any landform. **Foliage** adds textured meadow grasses, ferns, leafy shrubs and pine
 trees, with dense nearby ground cover and anchored wind motion. **Nature** adds
 irregular boulders, ferns, wildflowers and distant birds. Vegetation is seeded from
 the terrain, rests on the rendered ground, and uses the terrain depth buffer. All three are optional
