@@ -7,7 +7,8 @@ import { RifleViewModel } from './rifleViewModel.js';
 import { KnifeViewModel } from './knifeViewModel.js';
 import { FriendSprite } from './friendSprite.js';
 import { windGust, densityProfile, hazeDistance } from './environment.js';
-import { EnvironmentTextures, terrainHeightPixels, TERRAIN_MATERIAL_GLSL } from './terrainDetail.js';
+import { EnvironmentTextures, TERRAIN_MATERIAL_GLSL } from './terrainDetail.js';
+import { bakeRelief, reliefPixels, slopePixels } from './reliefLight.js';
 import { buildNatureMeshes, buildGroundCover, NATURE_STRIDE, NATURE_VERT, NATURE_FRAG } from './natureMesh.js';
 import { WatchViewModel } from './watchViewModel.js';
 import { normaliseTextureMode, terrainTexture } from './terrainTextures.js';
@@ -95,8 +96,10 @@ void main() {
 
   vec3 col;
   SurfaceMaterial material;
+  Relief relief = Relief(1.0, 1.0, 0.0, 0.0, vec2(0.0));
   if (uHD > .5) {
-    material = surfaceMaterial(vWorld, n, d, h);
+    relief = terrainRelief(vWorld);
+    material = surfaceMaterial(vWorld, n, d, h, relief);
     col = material.color;
   } else {
     vec2 ground = vWorld.xz / uTextureScale + uTextureOffset;
@@ -111,7 +114,7 @@ void main() {
     col *= 1.0 + tex;
   }
   // Snow lies on gentle ground; steep slopes and some tussocks stay bare.
-  float snowCover = uSnow * smoothstep(.5, .9, n.y + (vnoise(vec2(vWorld.x, -vWorld.z) / 13.0) - .5) * .32);
+  float snowCover = uSnow * smoothstep(.5, .9, n.y + (vnoise(vec2(vWorld.x, -vWorld.z) / 13.0) - .5) * .32 - .12 * relief.form);
   vec3 snowCol = vec3(.74, .78, .84); // leaves headroom so the light still models the slopes
   col = mix(col, uHD > .5 ? pow(snowCol, vec3(2.2)) : snowCol, clamp(snowCover * 1.15, 0.0, .96));
   // Under a closed deck colours lose some saturation.
@@ -141,14 +144,28 @@ void main() {
   float sun = 0.95 * (1.0 - 0.35 * uWet) * (1.0 - 0.6 * shadow) * (1.0 - 0.82 * uDeck * (1.0 - .45 * uSnow));
   vec3 lit = col * ((0.42 + 0.12 * uWet + 0.34 * uDeck) * hemi + sun * diff);
   if (uHD > .5) {
-    float visibility = terrainSunVisibility(vWorld, uSunDir);
-    vec3 skyLight = mix(vec3(.32, .39, .47), vec3(.50, .53, .56), uDeck) * (.78 + .22 * lightNormal.y) * mix(.62, 1.0, material.ao);
-    vec3 direct = mix(vec3(1.10, 1.01, .87), vec3(1.25, .76, .44), uDusk) * sun * diff * visibility;
+    // The mesh's own small spurs and gullies, a little stronger with distance where haze flattens them.
+    float relievo = mix(.6, 1.6, smoothstep(80.0, 700.0, d));
+    lightNormal = normalize(lightNormal + vec3(-relief.slope.x, 0.0, relief.slope.y) * relievo);
+    diff = max(dot(lightNormal, uSunDir), 0.0);
+    float visibility = mix(.22, 1.0, relief.sun);
+    col *= 1.0 + .20 * relief.form;
+    float occlusion = relief.open * relief.open * (1.0 + .14 * relief.form) * mix(.62, 1.0, material.ao);
+    vec3 skyLight = mix(vec3(.34, .42, .53), vec3(.50, .53, .56), uDeck) * (.70 + .30 * lightNormal.y) * occlusion;
+    // Light returned by the sunlit ground keeps shaded slopes readable on a phone.
+    vec3 bounce = vec3(.10, .085, .06) * (1.0 - uDeck) * (1.0 - .5 * lightNormal.y);
+    vec3 direct = mix(vec3(1.18, 1.07, .90), vec3(1.30, .78, .44), uDusk) * sun * diff * visibility;
+    // A closed deck still lights slopes facing its brighter side, or the hills turn to paper cut-outs.
+    direct += vec3(.30, .31, .32) * uDeck * (dot(lightNormal, normalize(uSunDir + vec3(0.0, .6, 0.0))) - .55);
     vec3 halfVector = normalize(uSunDir + normalize(uEye - vWorld));
     float rough = clamp(material.roughness * (1.0 - .32 * uWet), .18, 1.0);
     float spec = pow(max(0.0, dot(lightNormal, halfVector)), mix(72.0, 8.0, rough)) * (.018 + .08 * uWet);
-    lit = col * (skyLight + direct) + spec * sun * visibility;
+    lit = max(col * (skyLight + bounce + direct), 0.0) + spec * sun * visibility;
     lit = pow(lit / (vec3(1.0) + lit * .38), vec3(1.0 / 2.2));
+    // Aerial perspective: farther ridges turn paler and bluer, so overlapping hills separate. It moves colour, not
+    // contrast; how much of a clue the weather hides stays with the haze below (environment.js visibilityFactor).
+    float air = (1.0 - exp(-d / 1900.0)) * (1.0 - .6 * uDeck);
+    lit = mix(lit, vec3(dot(lit, vec3(.299, .587, .114))) * mix(vec3(.92, 1.0, 1.14), vec3(1.10, .98, .92), uDusk) + .07, air * .38);
   } else lit *= mix(vec3(1.0), vec3(1.14, .9, .71), uDusk);
 
   // Wet ground reflects the sky at grazing angles.
@@ -367,8 +384,8 @@ function materialProgram(gl) {
   const modern = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
   if (modern) {
     const vs = '#version 300 es\n' + VERT.replace(/attribute/g, 'in').replace(/varying/g, 'out');
-    const fs = '#version 300 es\n#define MATERIAL_GRADIENTS\n#define MATERIAL_GRAD textureGrad\n'
-      + FRAG.replace('precision highp float;', 'precision highp float;\nout vec4 fragColor;')
+    const fs = '#version 300 es\n#define MATERIAL_GRADIENTS\n#define MATERIAL_ARRAY\n#define MATERIAL_SAMPLER sampler2DArray\n'
+      + FRAG.replace('precision highp float;', 'precision highp float;\nprecision highp sampler2DArray;\nout vec4 fragColor;')
         .replace(/varying/g, 'in').replace(/texture2D/g, 'texture').replace(/gl_FragColor/g, 'fragColor');
     return program(gl, vs, fs);
   }
@@ -385,7 +402,8 @@ export class TerrainRenderer {
     const gl = canvas.getContext('webgl2', opts) || canvas.getContext('webgl', opts);
     if (!gl) throw new Error('WebGL is not available');
     this.gl = gl;
-    this.uint32 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? true : !!gl.getExtension('OES_element_index_uint');
+    this.webgl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    this.uint32 = this.webgl2 || !!gl.getExtension('OES_element_index_uint');
     this.prog = materialProgram(gl);
     this.sky = program(gl, SKY_VERT, SKY_FRAG);
     this.personProg = program(gl, PERSON_VERT, PERSON_FRAG);
@@ -397,6 +415,11 @@ export class TerrainRenderer {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    if (this.webgl2) {
+      this.arrayPlaceholder = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.arrayPlaceholder);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 1, 1, 1);
+    }
     this.personBuf = gl.createBuffer();
     this.skyBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.skyBuf);
@@ -482,8 +505,8 @@ export class TerrainRenderer {
     this.natureMeshes = null;
     if (this.groundCover) gl.deleteBuffer(this.groundCover.buffer);
     this.groundCover = null;
-    if (this.heightTexture) gl.deleteTexture(this.heightTexture);
-    this.heightTexture = null;
+    for (const texture of Object.values(this.reliefTextures || {})) gl.deleteTexture(texture);
+    this.relief = this.reliefTextures = this.reliefSun = this.reliefData = null;
     for (const m of this.meshes) { gl.deleteBuffer(m.vbo); gl.deleteBuffer(m.ibo); }
     this.model = model;
     this.textureSeed = seed;
@@ -511,16 +534,7 @@ export class TerrainRenderer {
     const redraw = () => { if (this.lastFrame && !this.disposed) this.render(this.lastFrame.camera, this.lastFrame.options); };
     if (environment.hd && !this.surfaceTextures) this.surfaceTextures = new EnvironmentTextures(gl, {
       albedo: 'surface-albedo-roughness.webp', normal: 'surface-normal-ao.webp',
-    }, redraw);
-    if (environment.hd && !this.heightTexture) {
-      this.heightTexture = gl.createTexture();
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.heightTexture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, terrainHeightPixels(this.model));
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    }
+    }, redraw, { arrays: this.webgl2 });
     if ((environment.foliage || environment.nature) && !this.plantTextures)
       this.plantTextures = new EnvironmentTextures(gl, { foliage: 'foliage-atlas.webp' }, redraw);
     const densities = { foliage: densityProfile(environment.foliageDensity).id, nature: densityProfile(environment.natureDensity).id };
@@ -543,6 +557,33 @@ export class TerrainRenderer {
         this.groundCover = { buffer, count: data.vertices.length / NATURE_STRIDE, key };
       }
     }
+  }
+
+  /** Relief light for this terrain, baked on first HD use; a moved sun only refreshes its shadow channel. */
+  prepareRelief(sun) {
+    const gl = this.gl;
+    const upload = (texture, data) => {
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.relief.n, this.relief.n, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    };
+    if (!this.relief) {
+      this.relief = bakeRelief(this.model);
+      this.reliefTextures = { light: gl.createTexture(), slope: gl.createTexture() };
+      upload(this.reliefTextures.slope, slopePixels(this.relief));
+      for (const texture of Object.values(this.reliefTextures)) {
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      }
+    }
+    const key = sun.map((v) => v.toFixed(4)).join();
+    if (key === this.reliefSun) return;
+    this.reliefSun = key;
+    this.reliefData = reliefPixels(this.relief, sun, this.reliefData);
+    upload(this.reliefTextures.light, this.reliefData);
   }
 
   async prepareEnvironmentReady(environment) {
@@ -706,6 +747,7 @@ export class TerrainRenderer {
     // Low sun from the side of the view direction: cross-lighting reveals slopes.
     const sunAz = ((sunHeading + 125) * Math.PI) / 180, sunEl = ((27 - dusk * 17) * Math.PI) / 180;
     const sun = solar?.direction || [Math.sin(sunAz) * Math.cos(sunEl), Math.sin(sunEl), -Math.cos(sunAz) * Math.cos(sunEl)];
+    if (environment.hd) this.prepareRelief(sun);
 
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
@@ -771,7 +813,9 @@ export class TerrainRenderer {
     gl.uniform1f(gl.getUniformLocation(p, 'uGust'), gust);
     gl.uniform1i(gl.getUniformLocation(p, 'uAlbedo'), 0);
     gl.uniform1i(gl.getUniformLocation(p, 'uNormalMap'), 1);
-    gl.uniform1i(gl.getUniformLocation(p, 'uTerrainHeight'), 2);
+    gl.uniform1i(gl.getUniformLocation(p, 'uRelief'), 2);
+    gl.uniform1i(gl.getUniformLocation(p, 'uReliefSlope'), 3);
+    gl.uniform1f(gl.getUniformLocation(p, 'uReliefNodes'), this.relief?.n || 1);
     const aPos = gl.getAttribLocation(p, 'aPos'), aNor = gl.getAttribLocation(p, 'aNormal');
     const uProj = gl.getUniformLocation(p, 'uProj');
     // Two depth ranges, far first. A single 0.5 m - 16 km frustum needs a
@@ -793,8 +837,12 @@ export class TerrainRenderer {
       const projection = perspective(vfov, aspect, near, far);
       gl.useProgram(p);
       // Plants and friend sprites bind textures too: restore all material units in BOTH passes.
-      const textures = [this.surfaceTextures?.textures.albedo, this.surfaceTextures?.textures.normal, this.heightTexture];
-      textures.forEach((texture, unit) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture || this.placeholder); });
+      const surface = this.webgl2 ? this.surfaceTextures?.arrays : this.surfaceTextures?.textures;
+      [surface?.albedo, surface?.normal].forEach((texture, unit) => { gl.activeTexture(gl.TEXTURE0 + unit);
+        if (this.webgl2) gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture || this.arrayPlaceholder);
+        else gl.bindTexture(gl.TEXTURE_2D, texture || this.placeholder); });
+      [this.reliefTextures?.light, this.reliefTextures?.slope].forEach((texture, i) => {
+        gl.activeTexture(gl.TEXTURE2 + i); gl.bindTexture(gl.TEXTURE_2D, texture || this.placeholder); });
       gl.uniformMatrix4fv(uProj, false, projection);
       for (const mesh of this.meshes) {
         gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
