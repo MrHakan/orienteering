@@ -42,6 +42,14 @@ function mediaEvent(video, name) {
   });
 }
 
+/**
+ * Wait until no seek is running. One 'seeked' event is not enough: `seeking` turns false before the event is sent,
+ * so the event of an earlier seek (the preview's) can arrive while a newer one is still running.
+ */
+async function seekFinished(video) {
+  while (video.seeking) await mediaEvent(video, 'seeked');
+}
+
 export class KnifeViewModel {
   constructor(gl, onFrame = () => {}) {
     this.gl = gl; this.onFrame = onFrame;
@@ -66,7 +74,7 @@ export class KnifeViewModel {
     const options = normaliseAppearance(settings);
     this.options = options;
     if (this.clip?.id === options.knife) return;
-    this.releaseVideo(); this.clip = knifeClip(options); this.hasFrame = false; this.error = null; this.requestedTarget = null;
+    this.releaseVideo(); this.clip = knifeClip(options); this.hasFrame = false; this.error = null; this.requestedTarget = this.uploadedTarget = null;
     const video = this.video = document.createElement('video');
     video.muted = true; video.playsInline = true; video.preload = 'auto';
     video.src = new URL('../assets/knives/' + this.clip.file, import.meta.url).href;
@@ -86,7 +94,7 @@ export class KnifeViewModel {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.video);
-    this.hasFrame = true;
+    this.hasFrame = true; this.uploadedTarget = this.requestedTarget;
   }
 
   sync(time, motion) {
@@ -94,6 +102,8 @@ export class KnifeViewModel {
     if (!video || video.readyState < 2 || video.seeking) return;
     const target = knifeClipTime(time, motion, this.options);
     if (target !== this.requestedTarget && Math.abs(video.currentTime - target) > .45 / this.clip.fps) {
+      // The finished seek's event can still be queued (slow machine); seeking again now would drop its frame.
+      if (this.uploadedTarget !== this.requestedTarget) this.uploadFrame();
       this.requestedTarget = target; video.currentTime = target;
     }
   }
@@ -105,10 +115,10 @@ export class KnifeViewModel {
     this.preparing = true;
     try {
       await this.ready;
-      if (video.seeking) await mediaEvent(video, 'seeked');
+      await seekFinished(video);
       const target = knifeClipTime(time, motion, this.options);
       if (Math.abs(video.currentTime - target) > .45 / this.clip.fps) {
-        const sought = mediaEvent(video, 'seeked'); this.requestedTarget = target; video.currentTime = target; await sought;
+        this.requestedTarget = target; video.currentTime = target; await seekFinished(video);
       }
       if (Math.abs(video.currentTime - target) > 1 / this.clip.fps || video.readyState < 2) {
         throw new Error('Knife video seek failed. Reload the clip and try again.');

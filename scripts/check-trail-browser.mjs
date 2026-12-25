@@ -389,6 +389,7 @@ try {
 } catch(error) {
   console.error('Trail browser check failed:',error?.stack || error);
   console.log('Browser page errors: '+JSON.stringify(errors));
+  console.log('Export status: '+await page.locator('#export-status').textContent({timeout:2000}).catch(()=>'unavailable'));
   if(process.env.PRINT_PREVIEW==='1') {
     const preview=await page.locator('.card').screenshot({type:'jpeg',quality:60}).catch(()=>null);
     if(preview)console.log('TRAIL_FAILURE_JPEG='+preview.toString('base64'));
